@@ -119,16 +119,29 @@ func parseTrack(value string) (*librespot.SpotifyId, error) {
 	return id, nil
 }
 
+func nominalAudioBitrate(format metadatapb.AudioFile_Format) int64 {
+	switch format {
+	case metadatapb.AudioFile_OGG_VORBIS_320:
+		return 320000
+	case metadatapb.AudioFile_OGG_VORBIS_160, audioFormatOGGVorbis160000Unencrypted:
+		return 160000
+	case metadatapb.AudioFile_OGG_VORBIS_96:
+		return 96000
+	}
+	return 0
+}
+
 func audioQuality(entry *audiofilespb.ExtendedAudioFile) int64 {
-	quality := int64(entry.AverageBitrate)
 	switch entry.File.GetFormat() {
 	case metadatapb.AudioFile_FLAC_FLAC_24BIT:
 		return 1<<62 + 1
 	case metadatapb.AudioFile_FLAC_FLAC:
 		return 1 << 62
-	default:
-		return quality
 	}
+	if entry.AverageBitrate > 0 {
+		return int64(entry.AverageBitrate)
+	}
+	return nominalAudioBitrate(entry.File.GetFormat())
 }
 
 func selectAudio(files []*audiofilespb.ExtendedAudioFile) *audiofilespb.ExtendedAudioFile {
@@ -148,10 +161,10 @@ func audioDescription(entry *audiofilespb.ExtendedAudioFile) string {
 	var name string
 	switch entry.File.GetFormat() {
 	case metadatapb.AudioFile_FLAC_FLAC_24BIT:
-		name = "FLAC 24-bit (verlustfrei)"
+		name = "FLAC 24-bit (lossless)"
 	case metadatapb.AudioFile_FLAC_FLAC:
-		name = "FLAC (verlustfrei)"
-	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320:
+		name = "FLAC (lossless)"
+	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
 		name = "Ogg Vorbis"
 	case metadatapb.AudioFile_MP3_256, metadatapb.AudioFile_MP3_320, metadatapb.AudioFile_MP3_160, metadatapb.AudioFile_MP3_96, metadatapb.AudioFile_MP3_160_ENC:
 		name = "MP3"
@@ -163,7 +176,7 @@ func audioDescription(entry *audiofilespb.ExtendedAudioFile) string {
 		name = entry.File.GetFormat().String()
 	}
 	if entry.AverageBitrate > 0 {
-		return fmt.Sprintf("%s, ca. %.0f kbit/s", name, float64(entry.AverageBitrate)/1000)
+		return fmt.Sprintf("%s, approximately %.0f kbit/s", name, float64(entry.AverageBitrate)/1000)
 	}
 	return name
 }
@@ -195,7 +208,7 @@ func chooseAudio(files []*audiofilespb.ExtendedAudioFile, interactive bool, qual
 		}
 	}
 	if len(available) == 0 {
-		return nil, fmt.Errorf("no audio file is available for this track")
+		return nil, fmt.Errorf("no audio file is available for this track or episode")
 	}
 	sort.SliceStable(available, func(i, j int) bool {
 		return audioQuality(available[i]) > audioQuality(available[j])
@@ -230,7 +243,7 @@ func audioExtension(format metadatapb.AudioFile_Format) string {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT:
 		return ".flac"
-	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320:
+	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
 		return ".ogg"
 	case metadatapb.AudioFile_MP3_256, metadatapb.AudioFile_MP3_320, metadatapb.AudioFile_MP3_160, metadatapb.AudioFile_MP3_96, metadatapb.AudioFile_MP3_160_ENC:
 		return ".mp3"
@@ -271,65 +284,103 @@ func safeNameForOS(value, goos string) string {
 }
 
 func download(ctx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
-	trackID, err := parseTrack(options.link)
-	if err != nil {
-		return err
+	kind, id := splitSpotifyLink(options.link)
+	if kind == "episode" && (options.video || options.videoOnly) {
+		return fmt.Errorf("video options are not supported for podcast episodes")
 	}
-	outputDir := options.outputDir
 	sp := sess.Spclient()
-	var track metadatapb.Track
-	if err := sp.ExtendedMetadataSimple(ctx, *trackID, extmetadatapb.ExtensionKind_TRACK_V4, &track); err != nil {
-		return fmt.Errorf("track metadata: %w", err)
+	outputDir := options.outputDir
+	var track *metadatapb.Track
+	var mediaID librespot.SpotifyId
+	var audioFiles []*audiofilespb.ExtendedAudioFile
+	if kind == "episode" {
+		episodeID, err := librespot.SpotifyIdFromBase62(librespot.SpotifyIdTypeEpisode, id)
+		if err != nil {
+			return err
+		}
+		var episode metadatapb.Episode
+		if err := sp.ExtendedMetadataSimple(ctx, *episodeID, extmetadatapb.ExtensionKind_EPISODE_V4, &episode); err != nil {
+			return fmt.Errorf("episode metadata: %w", err)
+		}
+		mediaID = *episodeID
+		options.link = canonicalTrack(mediaID.Uri())
+		track = episodeTrack(&episode)
+		for _, file := range supportedEpisodeAudio(episode.Audio) {
+			audioFiles = append(audioFiles, &audiofilespb.ExtendedAudioFile{File: file})
+		}
+		if options.lyrics {
+			fmt.Println("Lyrics are only supported for music tracks")
+		}
+	} else {
+		trackID, err := parseTrack(options.link)
+		if err != nil {
+			return err
+		}
+		track = &metadatapb.Track{}
+		if err := sp.ExtendedMetadataSimple(ctx, *trackID, extmetadatapb.ExtensionKind_TRACK_V4, track); err != nil {
+			return fmt.Errorf("track metadata: %w", err)
+		}
+		mediaID = librespot.SpotifyIdFromGid(librespot.SpotifyIdTypeTrack, track.Gid)
+		options.link = canonicalTrack(mediaID.Uri())
+		if err := ensureCoverMetadata(ctx, sp, track); err != nil {
+			fmt.Printf("Warning: %v\n", err)
+		}
+		if options.videoOnly {
+			return downloadVideo(ctx, sp, client, track, options)
+		}
+		var audioFilesResponse audiofilespb.AudioFilesExtensionResponse
+		if err := sp.ExtendedMetadataSimple(ctx, mediaID, extmetadatapb.ExtensionKind_AUDIO_FILES, &audioFilesResponse); err != nil {
+			return fmt.Errorf("audio formats: %w", err)
+		}
+		audioFiles = audioFilesResponse.Files
 	}
-	actualID := librespot.SpotifyIdFromGid(librespot.SpotifyIdTypeTrack, track.Gid)
-	options.link = canonicalTrack(actualID.Uri())
-	if err := ensureCoverMetadata(ctx, sp, &track); err != nil {
-		fmt.Printf("Warning: %v\n", err)
-	}
-	if options.videoOnly {
-		return downloadVideo(ctx, sp, client, &track, options)
-	}
-	var audioFiles audiofilespb.AudioFilesExtensionResponse
-	if err := sp.ExtendedMetadataSimple(ctx, actualID, extmetadatapb.ExtensionKind_AUDIO_FILES, &audioFiles); err != nil {
-		return fmt.Errorf("audio formats: %w", err)
-	}
-	selected, err := chooseAudio(audioFiles.Files, options.selectFormat, options.audioQuality)
+	selected, err := chooseAudio(audioFiles, options.selectFormat, options.audioQuality)
 	if err != nil {
+		if kind == "episode" {
+			return fmt.Errorf("no supported podcast audio format is available; supported formats: OGG Vorbis 96/160/320")
+		}
 		return err
 	}
 	file := selected.File
-	fmt.Printf("Audio file %x (%s, %d bit/s)\n", file.FileId, file.Format.String(), selected.AverageBitrate)
+	bitrate := int64(selected.AverageBitrate)
+	if bitrate == 0 {
+		bitrate = nominalAudioBitrate(file.GetFormat())
+	}
+	fmt.Printf("Audio file %x (%s, %d bit/s)\n", file.FileId, file.Format.String(), bitrate)
 
-	metadata, err := spotifyclean.ReadClientMetadata()
-	if err != nil {
-		return fmt.Errorf("client metadata: %w", err)
-	}
-	playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
-	if err != nil {
-		return fmt.Errorf("PlayPlay token: %w", err)
-	}
-	sp.SetAppVersion(metadata.AppVersion)
-	license, err := sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
-		Version:       ptr(metadata.PlayPlayVersion),
-		Token:         playPlayToken,
-		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
-		Interactivity: ptr(streamingpb.Interactivity(3)),
-		Timestamp:     ptr(time.Now().Unix()),
-	})
-	if err != nil {
-		return fmt.Errorf("PlayPlay license: %w", err)
-	}
-	engine, err := spotifyclean.New()
-	if err != nil {
-		return err
-	}
-	defer engine.Close()
-	key, err := engine.Derive(license.RawResponse)
-	if err != nil {
-		return err
-	}
-	if err := engine.InitCipher(key); err != nil {
-		return err
+	var engine *spotifyclean.Engine
+	if !isClearAudioFormat(file.GetFormat()) {
+		metadata, err := spotifyclean.ReadClientMetadata()
+		if err != nil {
+			return fmt.Errorf("client metadata: %w", err)
+		}
+		playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
+		if err != nil {
+			return fmt.Errorf("PlayPlay token: %w", err)
+		}
+		sp.SetAppVersion(metadata.AppVersion)
+		license, err := sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
+			Version:       ptr(metadata.PlayPlayVersion),
+			Token:         playPlayToken,
+			ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
+			Interactivity: ptr(streamingpb.Interactivity(3)),
+			Timestamp:     ptr(time.Now().Unix()),
+		})
+		if err != nil {
+			return fmt.Errorf("PlayPlay license: %w", err)
+		}
+		engine, err = spotifyclean.New()
+		if err != nil {
+			return err
+		}
+		defer engine.Close()
+		key, err := engine.Derive(license.RawResponse)
+		if err != nil {
+			return err
+		}
+		if err := engine.InitCipher(key); err != nil {
+			return err
+		}
 	}
 
 	resolved, err := sp.ResolveStorageInteractive(ctx, file.FileId, file.Format, false)
@@ -343,7 +394,7 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return err
 	}
-	outputPath, err := renderOutputPath(options, &track, audioExtension(file.GetFormat()))
+	outputPath, err := renderOutputPath(options, track, audioExtension(file.GetFormat()))
 	if err != nil {
 		return err
 	}
@@ -453,7 +504,10 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 				return err
 			}
 		}
-		writer := &ctrWriter{writer: out, engine: engine, offset: uint64(resumeOffset)}
+		var writer io.Writer = out
+		if engine != nil {
+			writer = &ctrWriter{writer: out, engine: engine, offset: uint64(resumeOffset)}
+		}
 		_, err = io.CopyBuffer(writer, resp.Body, make([]byte, 256*1024))
 		resp.Body.Close()
 		if err == nil {
@@ -476,11 +530,11 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 			if savedPath != nil {
 				*savedPath = outputPath
 			}
-			if err := embedMetadata(ctx, client, &track, options.link, outputPath, outputDir); err != nil {
+			if err := embedMetadata(ctx, client, track, options.link, outputPath, outputDir); err != nil {
 				fmt.Printf("Warning: could not embed metadata/cover: %v\n", err)
 			}
-			if options.lyrics {
-				lyricsPath, err := downloadLyrics(ctx, client, &track, outputPath)
+			if options.lyrics && kind != "episode" {
+				lyricsPath, err := downloadLyrics(ctx, client, track, outputPath)
 				if err != nil {
 					fmt.Printf("Warning: could not download lyrics: %v\n", err)
 				} else if lyricsPath != "" {
@@ -496,7 +550,7 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 				fmt.Printf("Validated: %s\n", outputPath)
 			}
 			if options.video {
-				if err := downloadVideo(ctx, sp, client, &track, options); err != nil {
+				if err := downloadVideo(ctx, sp, client, track, options); err != nil {
 					return fmt.Errorf("video download: %w", err)
 				}
 			}
@@ -522,7 +576,7 @@ func validateAudio(path string, format metadatapb.AudioFile_Format) error {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT:
 		valid = string(header[:4]) == "fLaC"
-	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320:
+	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
 		valid = string(header[:4]) == "OggS"
 	case metadatapb.AudioFile_MP3_256, metadatapb.AudioFile_MP3_320, metadatapb.AudioFile_MP3_160, metadatapb.AudioFile_MP3_96, metadatapb.AudioFile_MP3_160_ENC:
 		valid = string(header[:3]) == "ID3" || header[0] == 0xff && header[1]&0xe0 == 0xe0
@@ -537,7 +591,7 @@ func validateAudio(path string, format metadatapb.AudioFile_Format) error {
 
 func normalizeAudio(path string, format metadatapb.AudioFile_Format) error {
 	switch format {
-	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320:
+	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
 	default:
 		return nil
 	}

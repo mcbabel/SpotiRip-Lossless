@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Added
+
+- Podcast episode downloads through supported OGG Vorbis/PlayPlay formats, including the unencrypted OGG variant
+- Show, publisher, episode number, publish date, and cover-art metadata mapping
+- Track/episode link lists, duplicate detection, resume, and full output verification
+
+### Known limitations
+
+- Podcast episodes currently require a supported OGG Vorbis offer; MP4/AAC podcast formats are not supported
+
 ## 2026.11.25.1
 
 ### Added

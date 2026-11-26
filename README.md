@@ -1,6 +1,6 @@
 # SpotiRip Lossless
 
-SpotiRip Lossless is a command-line downloader for Spotify tracks and music videos on Linux and Windows. It uses your own Spotify Premium account, selects the best available audio format, and writes the original audio stream without re-encoding.
+SpotiRip Lossless is a command-line downloader for Spotify tracks, podcast episodes, and music videos on Linux and Windows. It uses your own Spotify Premium account, selects the best available supported audio format, and writes the original audio stream without re-encoding.
 
 Protocol and cipher resources are embedded in the executable. The application does not require a running Spotify client, a Spotify executable, Unicorn, Wine, or a graphical session.
 
@@ -9,6 +9,7 @@ Protocol and cipher resources are embedded in the executable. The application do
 ## Features
 
 - FLAC lossless downloads, plus the best available OGG Vorbis or AAC alternative when FLAC is unavailable
+- Podcast episode downloads in supported OGG Vorbis formats with show metadata, episode numbers, dates, and cover art
 - Optional MP4 music video downloads with H.264 video and AAC audio
 - Audio-only, audio-plus-video, and video-only modes
 - Albums, artists, playlists, and text files containing Spotify links
@@ -95,6 +96,14 @@ If a track does not offer FLAC, omit `--audio-quality flac`; the default `best` 
 ./spotirip-lossless "https://open.spotify.com/track/TRACK_ID"
 ```
 
+### Podcast episodes
+
+```bash
+./spotirip-lossless "https://open.spotify.com/episode/EPISODE_ID"
+```
+
+Episode downloads currently support OGG Vorbis 96/160/320 and the unencrypted OGG Vorbis variant. Quality selection considers those supported formats and requires no WVD file. Metadata, cover art, duplicate detection, resume, and `--verify` use the same paths as music downloads. Episodes without a supported OGG offer fail with an explicit error; MP4/AAC podcast variants are not supported. The `--video` and `--video-only` options are reserved for music tracks.
+
 ### Audio and music video
 
 ```bash
@@ -122,7 +131,7 @@ This produces the best audio-only file and an MP4 file.
 
 A playlist link also writes `<output>/<Playlist> by <owner>.m3u8`, which lists the downloaded files (including skipped existing ones) in playlist order using relative paths.
 
-A link list contains one link per line. Empty lines and lines beginning with `#` are ignored. Duplicate tracks are removed after resolution.
+A link list contains one link per line. Empty lines and lines beginning with `#` are ignored. Duplicate tracks and episodes are removed after resolution.
 
 ## Common options
 
@@ -161,7 +170,7 @@ A flat layout can be selected with:
 
 ## Audio and metadata behavior
 
-- `best` prefers FLAC and otherwise ranks offers by their actual average bitrate.
+- `best` prefers FLAC and otherwise ranks offers by their actual average bitrate, using the format's nominal bitrate when the service does not provide one. Podcast selection is limited to verified OGG Vorbis formats.
 - Audio streams are decrypted and packaged without re-encoding.
 - FLAC, OGG/Vorbis, MP4, and other supported containers receive appropriate metadata and cover art.
 - Tags include title, artists, album, track/disc numbers, date, ISRC, composer, copyright, and a single `SPOTIFY_URL` value where available.

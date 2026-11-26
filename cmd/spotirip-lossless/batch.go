@@ -48,8 +48,12 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 		return uniqueTrackLinks(links), nil, nil
 	}
 	kind, id := splitSpotifyLink(options.link)
-	if kind == "track" {
-		return []string{options.link}, nil, nil
+	if kind == "track" || kind == "episode" {
+		canonical := canonicalTrack(options.link)
+		if canonical == "" {
+			return nil, nil, fmt.Errorf("a valid Spotify track or episode link is required")
+		}
+		return []string{canonical}, nil, nil
 	}
 	if kind != "album" && kind != "artist" && kind != "playlist" {
 		return nil, nil, fmt.Errorf("a supported Spotify link or link list is required")
@@ -131,7 +135,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 			}
 			page, err = sp.PlaylistPage(ctx, page.NextPageUrl)
 			if err != nil {
-				return nil, nil, fmt.Errorf("Playlist-Seite: %w", err)
+				return nil, nil, fmt.Errorf("playlist page: %w", err)
 			}
 		}
 	}
@@ -139,7 +143,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 }
 
 func splitSpotifyLink(link string) (string, string) {
-	for _, prefix := range []string{"track", "album", "artist", "playlist"} {
+	for _, prefix := range []string{"track", "episode", "album", "artist", "playlist"} {
 		if strings.HasPrefix(link, "spotify:"+prefix+":") {
 			return prefix, strings.TrimPrefix(link, "spotify:"+prefix+":")
 		}
