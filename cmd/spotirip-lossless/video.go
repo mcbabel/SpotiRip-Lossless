@@ -177,7 +177,7 @@ func acquireWidevineKeys(ctx context.Context, sp *spclient.Spclient, info videoE
 		return nil, fmt.Errorf("Widevine PSSH: %w", err)
 	}
 	cdm := widevine.NewCDM(device)
-	challenge, parseLicense, err := cdm.GetLicenseChallenge(pssh, widevinepb.LicenseType_AUTOMATIC, false)
+	challenge, parseLicense, err := cdm.GetLicenseChallenge(pssh, widevinepb.LicenseType_STREAMING, false)
 	if err != nil {
 		return nil, fmt.Errorf("Widevine challenge: %w", err)
 	}
