@@ -1,0 +1,59 @@
+package main
+
+import (
+	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+)
+
+func episodeTrack(episode *metadatapb.Episode) *metadatapb.Track {
+	show := episode.GetShow()
+	artistName := show.GetName()
+	if artistName == "" {
+		artistName = show.GetPublisher()
+	}
+	var artists []*metadatapb.Artist
+	if artistName != "" {
+		artists = append(artists, &metadatapb.Artist{Name: ptr(artistName)})
+	}
+	cover := episode.GetCoverImage()
+	if len(cover.GetImage()) == 0 {
+		cover = show.GetCoverImage()
+	}
+	return &metadatapb.Track{
+		Gid:      episode.GetGid(),
+		Name:     episode.Name,
+		Number:   episode.Number,
+		Duration: episode.Duration,
+		Explicit: episode.Explicit,
+		Artist:   artists,
+		Album: &metadatapb.Album{
+			Name:       ptr(show.GetName()),
+			Artist:     artists,
+			Type:       ptr(metadatapb.Album_PODCAST),
+			Date:       episode.GetPublishTime(),
+			Label:      ptr(show.GetPublisher()),
+			CoverGroup: cover,
+			Copyright:  show.GetCopyright(),
+		},
+	}
+}
+
+const audioFormatOGGVorbis160000Unencrypted metadatapb.AudioFile_Format = 27
+
+func supportedEpisodeAudio(files []*metadatapb.AudioFile) []*metadatapb.AudioFile {
+	var supported []*metadatapb.AudioFile
+	for _, file := range files {
+		if file == nil || file.Format == nil {
+			continue
+		}
+		switch file.GetFormat() {
+		case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160,
+			metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
+			supported = append(supported, file)
+		}
+	}
+	return supported
+}
+
+func isClearAudioFormat(format metadatapb.AudioFile_Format) bool {
+	return format == audioFormatOGGVorbis160000Unencrypted
+}

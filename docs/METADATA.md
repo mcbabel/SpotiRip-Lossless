@@ -80,6 +80,14 @@ Metadata and cover art are added after muxing. Because a real video stream alrea
 
 A metadata failure does not discard a successful media download; it produces a warning. Changes to this functionality still require concrete container and metadata tests.
 
+## Podcast episodes
+
+Podcast episodes use `EPISODE_V4` metadata. The downloader selects among OGG Vorbis 96/160/320 and the unencrypted OGG Vorbis variant. PlayPlay-protected OGG uses the existing audio decryption path; the unencrypted variant is written directly. No WVD file is required for episodes. MP4/AAC podcast variants are not currently supported, and episodes without a supported OGG offer return an explicit error.
+
+The show name is used as artist and album, with the publisher as a fallback artist. Episode number, publish date, publisher, copyright, and cover art are mapped where available. The episode cover is preferred over the show cover.
+
+`--video` and `--video-only` are not supported for podcast episodes. The audio-quality selection, duplicate detection, resume, metadata, cover art, and `--verify` paths are shared with music tracks.
+
 ## Reproducibility
 
 Metadata changes naturally alter the container hash. Container integrity is checked through codec properties and complete decoding rather than by comparing a tagged file's hash.

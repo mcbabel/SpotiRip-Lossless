@@ -8,16 +8,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	librespot "github.com/devgianlu/go-librespot"
 )
 
 var errDuplicate = errors.New("existing file skipped")
 
 func canonicalTrack(link string) string {
-	id, err := parseTrack(link)
+	kind, id := splitSpotifyLink(link)
+	if kind != "track" && kind != "episode" {
+		return ""
+	}
+	mediaType := librespot.SpotifyIdTypeTrack
+	if kind == "episode" {
+		mediaType = librespot.SpotifyIdTypeEpisode
+	}
+	mediaID, err := librespot.SpotifyIdFromBase62(mediaType, id)
 	if err != nil {
 		return ""
 	}
-	return "https://open.spotify.com/track/" + id.Base62()
+	return "https://open.spotify.com/" + kind + "/" + mediaID.Base62()
 }
 
 func findSpotifyURL(value any) string {
