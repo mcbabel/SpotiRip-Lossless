@@ -36,8 +36,8 @@ jobs:
           go-version: '1.27.4'
       - name: Install native dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential ffmpeg flac libasound2-dev libflac-dev libmpg123-dev libogg-dev libvorbis-dev
+          timeout 180 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          timeout 300 sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-install-recommends -y build-essential ffmpeg flac libasound2-dev libflac-dev libmpg123-dev libogg-dev libvorbis-dev
       - name: Check source formatting
         run: test -z "$(gofmt -l cmd internal)"
       - name: Run tests
