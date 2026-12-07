@@ -187,6 +187,12 @@ func uniqueTrackLinks(links []string) []string {
 }
 
 func run(ctx context.Context, options cliOptions) error {
+	kind, id := splitSpotifyLink(options.link)
+	if kind == "" {
+		kind = "file"
+		id = "<redacted>"
+	}
+	options.debug.Printf("command_start version=%s input_kind=%s input_id=%s concurrent=%d audio_quality=%s video=%t video_only=%t verify=%t", currentVersion, kind, id, options.concurrent, options.audioQuality, options.video, options.videoOnly, options.verify)
 	if options.selfTest {
 		sess, client, err := openSession(ctx, options)
 		if err != nil {

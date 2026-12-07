@@ -152,6 +152,7 @@ A link list contains one link per line. Empty lines and lines beginning with `#`
 | `--lyrics` | Download synchronized or plain lyrics from LRCLIB |
 | `--subtitles` | Download and embed available video subtitles |
 | `--verify` | Run FFprobe and fully decode each output with FFmpeg |
+| `--debug-log FILE` | Write sanitized HTTP and error diagnostics to FILE |
 | `--self-test` | Verify login, metadata, PlayPlay, CDN access, and cipher processing |
 | `--self-update` | Install a newer release from the configured update manifest |
 | `--version` | Print the application version |
@@ -176,6 +177,26 @@ A flat layout can be selected with:
 - Tags include title, artists, album, track/disc numbers, date, ISRC, composer, copyright, and a single `SPOTIFY_URL` value where available.
 - `.part` files can be resumed with HTTP Range and position-dependent cipher processing.
 - `--verify` checks the finished file, including a complete decode.
+
+## Debug logs
+
+To capture diagnostics for a failed download, repeat the same command with `--debug-log`:
+
+```bash
+./spotirip-lossless --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
+```
+
+On Windows CMD:
+
+```bat
+spotirip-lossless.exe --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
+```
+
+The log records the application version, platform, content and file IDs, HTTP methods, hosts, paths, status codes, timing, and relevant response headers such as `Retry-After`, rate-limit fields, and request IDs. PlayPlay and Widevine error responses are included up to 4 KiB when they contain text; successful license responses are never logged.
+
+Authorization tokens, cookies, account identifiers, credential data, license challenges, content keys, WVD contents, and URL query values are excluded or redacted. Configured credential, WVD, output, and link-list paths are also redacted. The log is created with user-only permissions and replaces an earlier log at the same path. The program rejects a log path that would overwrite the credential, WVD, or input link-list file.
+
+Review the log before attaching it to a bug report. Never attach credential or WVD files themselves.
 
 ## Updates
 

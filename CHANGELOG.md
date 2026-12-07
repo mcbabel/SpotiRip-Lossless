@@ -2,13 +2,20 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
-## Unreleased
+## 2026.12.7.1
 
 ### Added
 
+- Sanitized `--debug-log FILE` diagnostics for login, PlayPlay, Widevine, metadata, CDN, and final command errors
+- HTTP status, timing, request-ID, `Retry-After`, and rate-limit diagnostics with redacted secrets, paths, and URL queries
+- PlayPlay and Widevine error-body capture with a 4 KiB limit; successful license responses are not logged
 - Podcast episode downloads through supported OGG Vorbis/PlayPlay formats, including the unencrypted OGG variant
 - Show, publisher, episode number, publish date, and cover-art metadata mapping
 - Track/episode link lists, duplicate detection, resume, and full output verification
+
+### Changed
+
+- Rebuild the terminal demo with VHS using captured output from real downloads
 
 ### Known limitations
 

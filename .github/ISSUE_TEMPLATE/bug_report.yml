@@ -8,7 +8,7 @@ body:
     attributes:
       label: SpotiRip Lossless version
       description: Output of `./spotirip-lossless --version`
-      placeholder: 2026.11.23.1
+      placeholder: 2026.12.7.1
     validations:
       required: true
   - type: input
@@ -37,8 +37,8 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Relevant output
-      description: Include redacted error output only. Never attach credentials, WVD files, private captures, or account identifiers.
+      label: Relevant output and sanitized debug log
+      description: Repeat the failure with `--debug-log spotirip-debug.log`, review the log, and attach it here. Never include credentials, WVD files, private captures, or account identifiers.
       render: text
   - type: checkboxes
     id: redaction

@@ -1,67 +1,53 @@
-# SpotiRip Lossless 2026.11.25.1
+# SpotiRip Lossless 2026.12.7.1
 
-SpotiRip Lossless is a command-line downloader for Spotify audio and music videos on Linux and Windows, using your own Spotify Premium account.
+December 7, 2026
+
+SpotiRip Lossless is a command-line downloader for Spotify tracks, podcast episodes, and music videos on Linux and Windows, using your own Spotify Premium account.
 
 ## Highlights
 
-- High-quality FLAC and OGG audio downloads without audio re-encoding
-- MP4 music video downloads with H.264 video and AAC audio
-- Audio-only, audio-plus-video, and video-only modes
-- Faster batch downloads by reusing each worker's authenticated session
-- Parallel video/audio segment downloads with bounded concurrency
-- Resume interrupted video downloads using completed segments
-- Parallel video/audio decryption and single-pass metadata and cover embedding
-- Albums, artists, playlists, link lists, metadata, cover art, retries, and HTTP Range audio resume
-- M3U8 playlist generation with ordered relative paths and existing-file support
-- Optional lyrics, subtitles, and full output verification with FFprobe and FFmpeg
-- SHA-256-verified self-updates with an integrated self-test and rollback
-- Portable Linux release without native playback-library or C++ runtime version conflicts
-- Daily Spotify Linux package monitoring with an optional sanitized live compatibility self-test
+- New `--debug-log FILE` option for sanitized HTTP and command-error diagnostics
+- Detailed PlayPlay and Widevine failure information, including status codes, timing, request IDs, `Retry-After`, and rate-limit headers
+- Podcast episode downloads in supported OGG Vorbis formats with show metadata, dates, episode numbers, and cover art
+- Rebuilt terminal demo rendered with VHS from the captured output of real downloads
+- Existing FLAC, OGG, MP4, batch, resume, M3U8, metadata, verification, and self-update functionality
+
+## Debug logs
+
+Repeat a failing command with `--debug-log`:
+
+```bash
+./spotirip-lossless --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
+```
+
+Windows CMD:
+
+```bat
+spotirip-lossless.exe --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
+```
+
+Attach the reviewed `spotirip-debug.log` to the bug report. The log includes application and platform details, content and file IDs, HTTP endpoints without query values, status codes, timing, and relevant response headers. Text error bodies from PlayPlay and Widevine are included up to 4 KiB.
+
+Authorization tokens, cookies, account identifiers, credential data, license challenges, content keys, WVD contents, successful license responses, and configured local paths are excluded or redacted. The log is created with user-only permissions and replaces an earlier log at the same path. Never attach credential or WVD files themselves.
 
 ## Requirements
 
 - Linux x86-64 or Windows x86-64
 - A Spotify Premium account
 - FFmpeg and FFprobe on `PATH` for video processing, most metadata operations, duplicate detection, and `--verify`
-- A user-supplied Widevine L3 WVD device file for music videos
+- A user-supplied Widevine L3 WVD device file for music videos; episodes do not require one
 - No additional native playback or C++ runtime libraries for release executables
-
-## Installation
-
-Download the archive for your platform from this release. Extract it and run the executable in the extracted directory.
-
-### Linux
-
-```bash
-tar -xzf spotirip-lossless-linux-amd64.tar.gz
-cd spotirip-lossless-linux-amd64
-./spotirip-lossless --version
-```
-
-### Windows CMD
-
-```bat
-tar -xzf spotirip-lossless-windows-amd64.tar.gz
-cd spotirip-lossless-windows-amd64
-spotirip-lossless.exe --version
-```
-
-On first use, the program displays a Spotify verification URL and one-time code. Sign in with your own Spotify account and approve access to start downloading.
-
-## Documentation
-
-The archive contains the full README, metadata and video guides, license notices, and a terminal demo. The online README also includes the demo and quick-start instructions.
 
 ## Verification
 
-This version is validated with unit, integration, race, and native Windows tests, release builds, and real FLAC, OGG, and 1080p MP4 downloads. Video interruption and segment-resume behavior is also tested. M3U generation, atomic replacement, and special-character paths are covered by unit tests. Vulnerability checks are run for dependency changes.
+This version is validated with unit and race tests, simulated PlayPlay 429 and PlayPlay/Widevine 403 responses, secret-redaction and response-preservation checks, real FLAC and Widevine video downloads, and Windows cross-build and Wine checks. Debug logs from successful and failed real commands are inspected for sensitive data.
 
 ## Known limitations
 
+- This diagnostic update does not itself resolve account- or server-specific PlayPlay 403/429 or Widevine 403 responses; logs from an affected configuration are still needed.
+- Podcast episodes currently require a supported OGG Vorbis offer. MP4/AAC podcast formats are not supported.
 - Engine resources currently target Spotify 1.3.8.620 on Linux x86-64.
 - Video downloads require a user-supplied Widevine L3 WVD device file.
-- Real media downloads are tested on Linux and under Wine; native Windows tests run in GitHub Actions.
-- WebVTT download and embedding are covered by a local test; subtitle availability depends on the languages exposed by the Spotify video manifest.
 
 ## License
 

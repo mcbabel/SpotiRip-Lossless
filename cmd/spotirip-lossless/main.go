@@ -60,6 +60,8 @@ type cliOptions struct {
 	selfUpdate     bool
 	showVersion    bool
 	updateManifest string
+	debugLog       string
+	debug          *debugLogger
 }
 
 type ctrWriter struct {
@@ -285,6 +287,7 @@ func safeNameForOS(value, goos string) string {
 
 func download(ctx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
 	kind, id := splitSpotifyLink(options.link)
+	options.debug.Printf("download_start kind=%s id=%s audio_quality=%s video=%t video_only=%t", kind, id, options.audioQuality, options.video, options.videoOnly)
 	if kind == "episode" && (options.video || options.videoOnly) {
 		return fmt.Errorf("video options are not supported for podcast episodes")
 	}
@@ -674,6 +677,12 @@ func parseArguments(args []string) (cliOptions, error) {
 			}
 			i++
 			options.updateManifest = args[i]
+		case argument == "--debug-log":
+			if i+1 >= len(args) {
+				return options, fmt.Errorf("--debug-log requires a file path")
+			}
+			i++
+			options.debugLog = args[i]
 		case argument == "--concurrent" || argument == "--limit" || argument == "--video-quality":
 			if i+1 >= len(args) {
 				return options, fmt.Errorf("%s requires a value", argument)
@@ -745,8 +754,10 @@ func parseArguments(args []string) (cliOptions, error) {
 			options.wvdPath = strings.TrimPrefix(argument, "--wvd=")
 		case strings.HasPrefix(argument, "--update-manifest="):
 			options.updateManifest = strings.TrimPrefix(argument, "--update-manifest=")
+		case strings.HasPrefix(argument, "--debug-log="):
+			options.debugLog = strings.TrimPrefix(argument, "--debug-log=")
 		case strings.HasPrefix(argument, "-"):
-			return options, fmt.Errorf("unbekannter Parameter: %s", argument)
+			return options, fmt.Errorf("unknown argument: %s", argument)
 		default:
 			if options.link != "" {
 				return options, fmt.Errorf("only one Spotify link is allowed")
@@ -759,6 +770,9 @@ func parseArguments(args []string) (cliOptions, error) {
 	}
 	if !options.help && !options.selfUpdate && !options.showVersion && options.link == "" {
 		return options, fmt.Errorf("Spotify link is required")
+	}
+	if err := validateDebugLogPath(options); err != nil {
+		return options, err
 	}
 	return options, nil
 }
@@ -780,6 +794,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "  --lyrics       Download lyrics from LRCLIB")
 	fmt.Fprintln(writer, "  --subtitles    Download and embed available video subtitles")
 	fmt.Fprintln(writer, "  --verify       Fully decode downloaded files for verification")
+	fmt.Fprintln(writer, "  --debug-log FILE  Write sanitized HTTP diagnostics to FILE")
 	fmt.Fprintln(writer, "  --self-test    Verify login, metadata, PlayPlay, and cipher")
 	fmt.Fprintln(writer, "  --self-update  Update the program from an update manifest")
 	fmt.Fprintln(writer, "  --update-manifest URL  Update manifest URL")
@@ -810,8 +825,31 @@ func main() {
 		}
 		return
 	}
+	if options.debugLog != "" {
+		options.debug, err = openDebugLog(options.debugLog)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error: debug log:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Debug log: %s\n", options.debugLog)
+		protectedPaths := []string{options.debugLog, options.credentialPath, options.wvdPath, options.outputDir}
+		if kind, _ := splitSpotifyLink(options.link); kind == "" {
+			protectedPaths = append(protectedPaths, options.link)
+		}
+		options.debug.ProtectPaths(protectedPaths...)
+		options.debug.Printf("debug_start version=%s go=%s platform=%s/%s pid=%d", currentVersion, runtime.Version(), runtime.GOOS, runtime.GOARCH, os.Getpid())
+	}
 	if err := run(ctx, options); err != nil {
+		options.debug.Printf("command_failed error=%q", err)
 		fmt.Fprintln(os.Stderr, "Error:", err)
+		if closeErr := options.debug.Close(); closeErr != nil {
+			fmt.Fprintln(os.Stderr, "Error: close debug log:", closeErr)
+		}
+		os.Exit(1)
+	}
+	options.debug.Printf("command_completed")
+	if err := options.debug.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error: close debug log:", err)
 		os.Exit(1)
 	}
 }

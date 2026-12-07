@@ -12,6 +12,7 @@ import (
 
 func openSession(ctx context.Context, options cliOptions) (*session.Session, *http.Client, error) {
 	stored, exists, err := loadCredentials(options.credentialPath)
+	options.debug.Printf("session_start stored_credentials=%t", exists)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -26,6 +27,9 @@ func openSession(ctx context.Context, options cliOptions) (*session.Session, *ht
 		}}
 	}
 	client := librespot.NewHttpClient()
+	if options.debug != nil {
+		client.Transport = &debugTransport{base: client.Transport, logger: options.debug}
+	}
 	sess, err := session.NewSessionFromOptions(ctx, &session.Options{
 		Log:         &librespot.NullLogger{},
 		DeviceType:  devicespb.DeviceType_COMPUTER,
@@ -45,5 +49,6 @@ func openSession(ctx context.Context, options cliOptions) (*session.Session, *ht
 		}
 	}
 	fmt.Printf("Signed in as %s\n", sess.Username())
+	options.debug.Printf("session_authenticated")
 	return sess, client, nil
 }
