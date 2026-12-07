@@ -1,5 +1,5 @@
-github.com/Eyevinn/mp4ff v0.63.0 h1:u5ys+KWdmLAifmNeXrW3AUKkYQ1JDD9e4tVqtja2NKw=
-github.com/Eyevinn/mp4ff v0.63.0/go.mod h1:97zsDIJUiDTYqKpqq/b1K9foamxXmvsgE4GdPrPK3ks=
+github.com/Eyevinn/mp4ff v0.64.0 h1:9uKPANQjulMzv13BiNVEI/JKUV4d9tko5XqJH2dsWbg=
+github.com/Eyevinn/mp4ff v0.64.0/go.mod h1:97zsDIJUiDTYqKpqq/b1K9foamxXmvsgE4GdPrPK3ks=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=
 github.com/cenkalti/backoff/v4 v4.3.0/go.mod h1:Y3VNntkOUPxTVeUxJ/G5vcM//AlwfmyYozVcomhLiZE=
 github.com/chmike/cmac-go v1.1.0 h1:aF73ZAEx9N2WdQc93DOJ2fMsBDAGqUtuenjMJMb3kEI=

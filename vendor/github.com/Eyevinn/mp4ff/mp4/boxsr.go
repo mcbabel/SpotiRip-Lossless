@@ -30,6 +30,7 @@ func init() {
 		"apcn":    DecodeQuickTimeVisualSampleEntrySR,
 		"apco":    DecodeQuickTimeVisualSampleEntrySR,
 		"apcs":    DecodeQuickTimeVisualSampleEntrySR,
+		"auxC":    DecodeAuxCSR,
 		"av01":    DecodeVisualSampleEntrySR,
 		"av1C":    DecodeAv1CSR,
 		"avc1":    DecodeVisualSampleEntrySR,
@@ -65,6 +66,7 @@ func init() {
 		"ima4":    DecodeQuickTimeAudioSampleEntrySR,
 		"in24":    DecodeQuickTimeAudioSampleEntrySR,
 		"in32":    DecodeQuickTimeAudioSampleEntrySR,
+		"keyd":    DecodeKeydSR,
 		"keys":    DecodeKeysSR,
 		"MAC3":    DecodeQuickTimeAudioSampleEntrySR,
 		"MAC6":    DecodeQuickTimeAudioSampleEntrySR,
@@ -78,6 +80,7 @@ func init() {
 		"dinf":    DecodeDinfSR,
 		"dpnd":    DecodeTrefTypeSR,
 		"dref":    DecodeDrefSR,
+		"dtyp":    DecodeDtypSR,
 		"dvcC":    DecodeDoViConfigSR,
 		"dvh1":    DecodeVisualSampleEntrySR,
 		"dvhe":    DecodeVisualSampleEntrySR,
@@ -112,22 +115,35 @@ func init() {
 		"lhvC":    DecodeLhvCSR,
 		"iacb":    DecodeIacbSR,
 		"iamf":    DecodeAudioSampleEntrySR,
+		"idat":    DecodeIdatSR,
 		"iden":    DecodeIdenSR,
 		"ID32":    DecodeID32SR,
+		"iinf":    DecodeIinfSR,
+		"iloc":    DecodeIlocSR,
 		"ilst":    DecodeIlstSR,
+		"imir":    DecodeImirSR,
+		"infe":    DecodeInfeSR,
 		"iods":    DecodeUnknownSR,
+		"ipco":    DecodeIpcoSR,
 		"ipir":    DecodeTrefTypeSR,
+		"ipma":    DecodeIpmaSR,
+		"iprp":    DecodeIprpSR,
+		"iref":    DecodeIrefSR,
+		"irot":    DecodeIrotSR,
+		"ispe":    DecodeIspeSR,
 		"jpeg":    DecodeVisualSampleEntrySR,
 		"jpgC":    DecodeJpgCSR,
 		"kind":    DecodeKindSR,
 		"labl":    DecodeLablSR,
 		"leva":    DecodeLevaSR,
+		"loca":    DecodeLocaSR,
 		"lpcm":    DecodeQuickTimeAudioSampleEntrySR,
 		"ludt":    DecodeLudtSR,
 		"mdat":    DecodeMdatSR,
 		"mdcv":    DecodeMdcvSR,
 		"mehd":    DecodeMehdSR,
 		"mdhd":    DecodeMdhdSR,
+		"mebx":    DecodeMebxSR,
 		"mdia":    DecodeMdiaSR,
 		"meta":    DecodeMetaSR,
 		"mfhd":    DecodeMfhdSR,
@@ -153,6 +169,8 @@ func init() {
 		"Opus":    DecodeAudioSampleEntrySR,
 		"pasp":    DecodePaspSR,
 		"payl":    DecodePaylSR,
+		"pitm":    DecodePitmSR,
+		"pixi":    DecodePixiSR,
 		"prft":    DecodePrftSR,
 		"prji":    DecodePrjiSR,
 		"prof":    DecodeTrackApertureDimensionsSR,
@@ -167,6 +185,7 @@ func init() {
 		"schi":    DecodeSchiSR,
 		"schm":    DecodeSchmSR,
 		"sdtp":    DecodeSdtpSR,
+		"setu":    DecodeSetuSR,
 		"senc":    DecodeSencSR,
 		"sgpd":    DecodeSgpdSR,
 		"sidx":    DecodeSidxSR,
@@ -383,6 +402,23 @@ func childReader(parent bits.SliceReader, data []byte) *bits.FixedSliceReader {
 	sr := bits.NewFixedSliceReader(data)
 	sr.SetDepth(boxDepth(parent))
 	return sr
+}
+
+// oneBoxDeeperSR runs decode for the box with header hdr at startPos, with the box depth of sr raised by one as
+// decodeBoxBodySR does. It is for a box that its parent decodes without the decoder table.
+func oneBoxDeeperSR(hdr BoxHeader, startPos uint64, sr bits.SliceReader, decode func() (Box, error)) (Box, error) {
+	fsr, counted := sr.(*bits.FixedSliceReader)
+	if !counted {
+		return decode()
+	}
+	depth := fsr.Depth() + 1
+	if depth > MaxBoxDepth {
+		return nil, fmt.Errorf("decode %s pos %d: %w", hdr.Name, startPos, ErrBoxTooDeep)
+	}
+	fsr.SetDepth(depth)
+	box, err := decode()
+	fsr.SetDepth(depth - 1)
+	return box, err
 }
 
 // ioBoxDepth is the box depth of a box decoded from an io.Reader. Boxes below it are decoded from a
