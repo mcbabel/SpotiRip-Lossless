@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/Eyevinn/mp4ff v0.63.0 // indirect
+	github.com/Eyevinn/mp4ff v0.64.0 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/chmike/cmac-go v1.1.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
