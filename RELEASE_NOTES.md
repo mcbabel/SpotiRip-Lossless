@@ -1,34 +1,28 @@
-# SpotiRip Lossless 2026.12.7.1
+# SpotiRip Lossless 2026.12.7.2
 
 December 7, 2026
 
 SpotiRip Lossless is a command-line downloader for Spotify tracks, podcast episodes, and music videos on Linux and Windows, using your own Spotify Premium account.
 
-## Highlights
+## Fixes
 
-- New `--debug-log FILE` option for sanitized HTTP and command-error diagnostics
-- Detailed PlayPlay and Widevine failure information, including status codes, timing, request IDs, `Retry-After`, and rate-limit headers
-- Podcast episode downloads in supported OGG Vorbis formats with show metadata, dates, episode numbers, and cover art
-- Rebuilt terminal demo rendered with VHS from the captured output of real downloads
-- Existing FLAC, OGG, MP4, batch, resume, M3U8, metadata, verification, and self-update functionality
+- Use the documented PlayPlay `DOWNLOAD` interactivity for downloads and self-tests instead of an undefined numeric value
+- Serialize PlayPlay license requests across batch workers while media downloads remain parallel
+- Retry HTTP 429 responses with exponential backoff and honor `Retry-After` when Spotify provides it
+- Preserve request bodies across retries and allow cancellation while waiting
+- Use the Widevine `STREAMING` license type for music video requests, matching the reference behavior
 
-## Debug logs
+These changes address the client-side behavior observed in the PlayPlay 429 report and align Widevine licensing with the reference implementation. A Spotify account or device can still be subject to server-side limits or rejection.
 
-Repeat a failing command with `--debug-log`:
+## Verification
 
-```bash
-./spotirip-lossless --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
-```
+- Simulated PlayPlay 429 responses, `Retry-After`, cancellation, and cross-worker request serialization tests
+- The reported 12-track album completed all 12 FLAC downloads with full decode verification and twelve HTTP 200 PlayPlay responses
+- Real Widevine video downloads with full decoding on Linux and Windows under Wine
+- Identical encoded audio and video streams with `AUTOMATIC` and `STREAMING` license requests
+- Full go-librespot tests, root unit and race tests, `go vet`, release self-test, and Linux/Windows release builds
 
-Windows CMD:
-
-```bat
-spotirip-lossless.exe --debug-log spotirip-debug.log --verify "SPOTIFY_TRACK_URL"
-```
-
-Attach the reviewed `spotirip-debug.log` to the bug report. The log includes application and platform details, content and file IDs, HTTP endpoints without query values, status codes, timing, and relevant response headers. Text error bodies from PlayPlay and Widevine are included up to 4 KiB.
-
-Authorization tokens, cookies, account identifiers, credential data, license challenges, content keys, WVD contents, successful license responses, and configured local paths are excluded or redacted. The log is created with user-only permissions and replaces an earlier log at the same path. Never attach credential or WVD files themselves.
+Confirmation from the originally rate-limited account is still required to establish whether its server-side limiting is fully resolved.
 
 ## Requirements
 
@@ -38,13 +32,12 @@ Authorization tokens, cookies, account identifiers, credential data, license cha
 - A user-supplied Widevine L3 WVD device file for music videos; episodes do not require one
 - No additional native playback or C++ runtime libraries for release executables
 
-## Verification
+## Diagnostics
 
-This version is validated with unit and race tests, simulated PlayPlay 429 and PlayPlay/Widevine 403 responses, secret-redaction and response-preservation checks, real FLAC and Widevine video downloads, and Windows cross-build and Wine checks. Debug logs from successful and failed real commands are inspected for sensitive data.
+Repeat a failing command with `--debug-log spotirip-debug.log`. Review the sanitized log before attaching it to an issue. Never attach credential or WVD files themselves.
 
 ## Known limitations
 
-- This diagnostic update does not itself resolve account- or server-specific PlayPlay 403/429 or Widevine 403 responses; logs from an affected configuration are still needed.
 - Podcast episodes currently require a supported OGG Vorbis offer. MP4/AAC podcast formats are not supported.
 - Engine resources currently target Spotify 1.3.8.620 on Linux x86-64.
 - Video downloads require a user-supplied Widevine L3 WVD device file.
