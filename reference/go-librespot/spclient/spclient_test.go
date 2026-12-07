@@ -3,8 +3,10 @@
 package spclient
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func testSpclient(t *testing.T) *Spclient {
@@ -16,6 +18,26 @@ func testSpclient(t *testing.T) *Spclient {
 	}
 
 	return &Spclient{baseUrl: base}
+}
+
+func TestRetryAfterDelay(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"2", 2 * time.Second},
+		{" 1 ", time.Second},
+		{"0", 0},
+		{"-1", 0},
+		{"invalid", 0},
+		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second},
+		{now.Add(-time.Second).Format(http.TimeFormat), 0},
+	} {
+		if got := retryAfterDelay(test.value, now); got != test.want {
+			t.Errorf("retryAfterDelay(%q) = %s, want %s", test.value, got, test.want)
+		}
+	}
 }
 
 func TestHmRequestUrl(t *testing.T) {

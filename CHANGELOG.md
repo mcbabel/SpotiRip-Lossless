@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Fixed
+
+- Use the documented PlayPlay `DOWNLOAD` interactivity for downloads and self-tests instead of the undefined numeric value
+- Serialize PlayPlay license requests across batch workers and retry HTTP 429 responses with `Retry-After` support and exponential backoff
+- Use the Widevine `STREAMING` license type for music video requests, matching the reference client behavior
+
 ## 2026.12.7.1
 
 ### Added

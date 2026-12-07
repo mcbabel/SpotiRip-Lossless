@@ -366,7 +366,7 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 			Version:       ptr(metadata.PlayPlayVersion),
 			Token:         playPlayToken,
 			ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
-			Interactivity: ptr(streamingpb.Interactivity(3)),
+			Interactivity: ptr(streamingpb.Interactivity_DOWNLOAD),
 			Timestamp:     ptr(time.Now().Unix()),
 		})
 		if err != nil {

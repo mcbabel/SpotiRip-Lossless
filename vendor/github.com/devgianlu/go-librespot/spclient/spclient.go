@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -30,7 +31,8 @@ import (
 
 func isRetryableHTTPStatus(status int) bool {
 	switch status {
-	case http.StatusInternalServerError,
+	case http.StatusTooManyRequests,
+		http.StatusInternalServerError,
 		http.StatusBadGateway,
 		http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout:
@@ -38,6 +40,23 @@ func isRetryableHTTPStatus(status int) bool {
 	default:
 		return false
 	}
+}
+
+func retryAfterDelay(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if date, err := http.ParseTime(value); err == nil && date.After(now) {
+		return date.Sub(now)
+	}
+	return 0
 }
 
 type Spclient struct {
@@ -157,11 +176,21 @@ func (c *Spclient) innerRequestWith(ctx context.Context, client *http.Client, me
 
 		if retryTransient && isRetryableHTTPStatus(resp.StatusCode) {
 			status := resp.StatusCode
+			retryAfter := retryAfterDelay(resp.Header.Get("Retry-After"), time.Now())
 			_ = resp.Body.Close()
 			c.log.Debugf(
 				"spclient request returned transient status %d, retrying...",
 				status,
 			)
+			if retryAfter > 0 {
+				timer := time.NewTimer(retryAfter)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, backoff.Permanent(ctx.Err())
+				case <-timer.C:
+				}
+			}
 			return nil, fmt.Errorf(
 				"spclient request returned transient status %d",
 				status,
@@ -684,7 +713,13 @@ func (c *Spclient) SetAppVersion(version string) {
 	c.appVersion = version
 }
 
+var playPlayLicenseMu sync.Mutex
+
 func (c *Spclient) PlayPlayRequest(ctx context.Context, fileId []byte, reqProto *streamingpb.PlayPlayLicenseRequest) (*streamingpb.PlayPlayLicenseResponse, error) {
+	// Spotify's PlayPlay rate limit is account-wide, including separate sessions.
+	playPlayLicenseMu.Lock()
+	defer playPlayLicenseMu.Unlock()
+
 	reqBody, err := proto.Marshal(reqProto)
 	if err != nil {
 		return nil, fmt.Errorf("failed marshalling PlayPlayLicenseRequest: %w", err)

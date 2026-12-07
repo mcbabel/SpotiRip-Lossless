@@ -16,6 +16,7 @@ import (
 
 	librespot "github.com/devgianlu/go-librespot"
 	connectpb "github.com/devgianlu/go-librespot/proto/spotify/connectstate"
+	streamingpb "github.com/devgianlu/go-librespot/proto/spotify/streaming"
 	"github.com/devgianlu/go-librespot/spclient"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/proto"
@@ -203,6 +204,7 @@ func (suite *RequestSuite) TestRetriesWithFreshTokenAfterUnauthorized() {
 
 func (suite *RequestSuite) TestRetriesOnTransientStatuses() {
 	for _, status := range []int{
+		http.StatusTooManyRequests,
 		http.StatusInternalServerError,
 		http.StatusBadGateway,
 		http.StatusServiceUnavailable,
@@ -228,6 +230,74 @@ func (suite *RequestSuite) TestRetriesOnTransientStatuses() {
 			suite.Len(suite.requests(), 2)
 		})
 	}
+}
+
+func (suite *RequestSuite) TestHonoursRetryAfter() {
+	suite.handler = func(attempt int, w http.ResponseWriter) {
+		if attempt == 0 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+
+	started := time.Now()
+	resp, err := suite.spclient.Request(suite.T().Context(), "GET", "/x", nil, nil, nil)
+	suite.Require().NoError(err)
+	defer func() { _ = resp.Body.Close() }()
+	suite.GreaterOrEqual(time.Since(started), time.Second)
+	suite.Len(suite.requests(), 2)
+}
+
+func (suite *RequestSuite) TestCancelsRetryAfterWait() {
+	suite.handler = func(_ int, w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	started := time.Now()
+	_, err := suite.spclient.Request(ctx, "GET", "/x", nil, nil, nil)
+	suite.Require().ErrorIs(err, context.Canceled)
+	suite.Less(time.Since(started), 5*time.Second)
+	suite.Len(suite.requests(), 1)
+}
+
+func (suite *RequestSuite) TestPlayPlayRequestsAreSerialized() {
+	var activeMu sync.Mutex
+	active, maxActive := 0, 0
+	suite.handler = func(_ int, w http.ResponseWriter) {
+		activeMu.Lock()
+		active++
+		if active > maxActive {
+			maxActive = active
+		}
+		activeMu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+		activeMu.Lock()
+		active--
+		activeMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}
+
+	var wg sync.WaitGroup
+	errors := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := suite.spclient.PlayPlayRequest(context.Background(), []byte{1}, &streamingpb.PlayPlayLicenseRequest{})
+			errors <- err
+		}()
+	}
+	wg.Wait()
+	close(errors)
+	for err := range errors {
+		suite.Require().NoError(err)
+	}
+	suite.Len(suite.requests(), 4)
+	suite.Equal(1, maxActive, "PlayPlay requests from separate goroutines must not overlap")
 }
 
 // A retried request must carry its body again: the first attempt consumed it,
@@ -258,7 +328,6 @@ func (suite *RequestSuite) TestDoesNotRetryOtherStatuses() {
 		http.StatusBadRequest,
 		http.StatusForbidden,
 		http.StatusNotFound,
-		http.StatusTooManyRequests,
 	} {
 		suite.Run(http.StatusText(status), func() {
 			suite.SetupTest()

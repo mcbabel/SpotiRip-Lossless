@@ -42,7 +42,7 @@ func selfTest(ctx context.Context, sp *spclient.Spclient, client *http.Client) e
 		Version:       ptr(metadata.PlayPlayVersion),
 		Token:         token,
 		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
-		Interactivity: ptr(streamingpb.Interactivity(3)),
+		Interactivity: ptr(streamingpb.Interactivity_DOWNLOAD),
 		Timestamp:     ptr(time.Now().Unix()),
 	})
 	if err != nil {
