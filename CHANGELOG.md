@@ -2,6 +2,13 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Fixed
+
+- Trim trailing whitespace and dots from output filenames repeatedly, so titles ending in " ." no longer produce names with a trailing space
+- Truncate overlong filenames at a UTF-8 character boundary and re-trim the result
+
 ## 2026.12.9.1
 
 ### Added
