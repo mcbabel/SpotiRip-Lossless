@@ -2,6 +2,20 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Added
+
+- Automatic fallback to the next best format in `best` mode when Spotify refuses the license for a file, with a message naming the refused and the selected format
+- Fallback candidates are downloaded from the start, and explicit `--audio-quality` or `--select` choices report the available alternatives instead of switching silently
+- Bounded rate-limit handling: HTTP 429 retries last about five minutes per request, after which the batch stops and reports the downloads that were not started
+
+### Changed
+
+- Restrict format selection to FLAC and Ogg Vorbis, the formats the downloader can decrypt and package
+- The self-test verifies Ogg Vorbis when Spotify refuses FLAC for the account and reports the verified format
+- Remove the `aac` option from the documentation until AAC downloads are implemented
+
 ## 2026.12.7.2
 
 ### Fixed

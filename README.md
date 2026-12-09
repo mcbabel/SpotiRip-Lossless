@@ -140,7 +140,7 @@ A link list contains one link per line. Empty lines and lines beginning with `#`
 | `-o, --output DIR` | Output directory; default: `downloads` |
 | `--credentials FILE` | Credential file path; default: `.spotify-credentials.json` |
 | `--select` | Interactively select an audio format |
-| `--audio-quality QUALITY` | `best`, `flac`, `ogg320`, `ogg160`, or `aac` |
+| `--audio-quality QUALITY` | `best`, `flac`, `ogg320`, or `ogg160` |
 | `--video` | Download audio and music video |
 | `--video-only` | Download only the music video |
 | `--video-quality PIXELS` | Maximum video height, such as `720` or `1080` |
@@ -172,6 +172,10 @@ A flat layout can be selected with:
 ## Audio and metadata behavior
 
 - `best` prefers FLAC and otherwise ranks offers by their actual average bitrate, using the format's nominal bitrate when the service does not provide one. Podcast selection is limited to verified OGG Vorbis formats.
+- Only formats the downloader can decrypt and package are offered: FLAC and Ogg Vorbis.
+- Spotify sometimes refuses the license for a single file. In `best` mode the downloader then moves on to the next best offer and reports the change, for example `Spotify refused FLAC 24-bit (lossless) for this track; using Ogg Vorbis instead.` An explicit `--audio-quality` choice or `--select` is never changed silently; the error names the alternatives.
+- A fallback file is always downloaded from the start because it uses a different key.
+- When Spotify rate limits the account, license requests are retried for about five minutes. If the limit persists, the batch stops, reports how many downloads were not started, and keeps completed files.
 - Audio streams are decrypted and packaged without re-encoding.
 - FLAC, OGG/Vorbis, MP4, and other supported containers receive appropriate metadata and cover art.
 - Tags include title, artists, album, track/disc numbers, date, ISRC, composer, copyright, and a single `SPOTIFY_URL` value where available.
