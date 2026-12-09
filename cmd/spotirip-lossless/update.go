@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const currentVersion = "2026.12.7.2"
+const currentVersion = "2026.12.9.1"
 const maxUpdateSize = 256 << 20
 
 type updatePackage struct {
