@@ -42,6 +42,17 @@ func isRetryableHTTPStatus(status int) bool {
 	}
 }
 
+type PlayPlayStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *PlayPlayStatusError) Error() string {
+	return fmt.Sprintf("invalid status code from playplay license request: %d: %s", e.StatusCode, e.Body)
+}
+
+var rateLimitRetryWindow = 5 * time.Minute
+
 func retryAfterDelay(value string, now time.Time) time.Duration {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -138,6 +149,7 @@ func (c *Spclient) innerRequestWith(ctx context.Context, client *http.Client, me
 	}
 
 	var forceNewToken bool
+	var rateLimitedSince time.Time
 	resp, err := backoff.RetryWithData(func() (*http.Response, error) {
 		accessToken, err := c.accessToken(ctx, forceNewToken)
 		if err != nil {
@@ -177,6 +189,14 @@ func (c *Spclient) innerRequestWith(ctx context.Context, client *http.Client, me
 		if retryTransient && isRetryableHTTPStatus(resp.StatusCode) {
 			status := resp.StatusCode
 			retryAfter := retryAfterDelay(resp.Header.Get("Retry-After"), time.Now())
+			if status == http.StatusTooManyRequests {
+				if rateLimitedSince.IsZero() {
+					rateLimitedSince = time.Now()
+				}
+				if time.Since(rateLimitedSince) >= rateLimitRetryWindow {
+					return resp, nil
+				}
+			}
 			_ = resp.Body.Close()
 			c.log.Debugf(
 				"spclient request returned transient status %d, retrying...",
@@ -743,7 +763,7 @@ func (c *Spclient) PlayPlayRequest(ctx context.Context, fileId []byte, reqProto 
 
 	if resp.StatusCode != 200 {
 		errorBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("invalid status code from playplay license request: %d: %s", resp.StatusCode, errorBody)
+		return nil, &PlayPlayStatusError{StatusCode: resp.StatusCode, Body: string(errorBody)}
 	}
 
 	respBytes, err := io.ReadAll(resp.Body)
