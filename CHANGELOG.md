@@ -8,6 +8,8 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 - Trim trailing whitespace and dots from output filenames repeatedly, so titles ending in " ." no longer produce names with a trailing space
 - Truncate overlong filenames at a UTF-8 character boundary and re-trim the result
+- Embed cover art and metadata in Ogg Vorbis files that carry extra bytes after the last page
+- Report Ogg Vorbis downloads that end without an end-of-stream page
 
 ## 2026.12.9.1
 

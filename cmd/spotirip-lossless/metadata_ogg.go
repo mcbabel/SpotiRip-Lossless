@@ -28,13 +28,16 @@ type oggPacketLocation struct {
 func parseOggPages(data []byte) ([]oggPage, error) {
 	var pages []oggPage
 	for offset := 0; offset < len(data); {
-		if offset+27 > len(data) || string(data[offset:offset+4]) != "OggS" {
-			return nil, fmt.Errorf("invalid OGG page at %d", offset)
+		if offset+4 > len(data) || string(data[offset:offset+4]) != "OggS" {
+			break
+		}
+		if offset+27 > len(data) {
+			return nil, fmt.Errorf("truncated OGG page at %d", offset)
 		}
 		segmentCount := int(data[offset+26])
 		headerSize := 27 + segmentCount
 		if offset+headerSize > len(data) {
-			return nil, fmt.Errorf("truncated OGG page")
+			return nil, fmt.Errorf("truncated OGG page at %d", offset)
 		}
 		segments := append([]byte(nil), data[offset+27:offset+headerSize]...)
 		payloadSize := 0
@@ -43,7 +46,7 @@ func parseOggPages(data []byte) ([]oggPage, error) {
 		}
 		payloadStart := offset + headerSize
 		if payloadStart+payloadSize > len(data) {
-			return nil, fmt.Errorf("truncated OGG data")
+			return nil, fmt.Errorf("truncated OGG data at %d", offset)
 		}
 		pages = append(pages, oggPage{
 			flags: data[offset+5], granule: binary.LittleEndian.Uint64(data[offset+6:]),
@@ -52,7 +55,14 @@ func parseOggPages(data []byte) ([]oggPage, error) {
 		})
 		offset = payloadStart + payloadSize
 	}
+	if len(pages) == 0 {
+		return nil, fmt.Errorf("no OGG page found")
+	}
 	return pages, nil
+}
+
+func oggStreamComplete(pages []oggPage) bool {
+	return len(pages) > 0 && pages[len(pages)-1].flags&0x04 != 0
 }
 
 func segmentOffset(page oggPage, segment int) int {
@@ -284,5 +294,11 @@ func embedOggMetadata(path, coverPath string, track *metadatapb.Track, link stri
 	if err := os.WriteFile(tagged, output, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tagged, path)
+	if err := os.Rename(tagged, path); err != nil {
+		return err
+	}
+	if !oggStreamComplete(pages) {
+		fmt.Printf("Warning: the OGG stream has no end-of-stream page; the file may be incomplete\n")
+	}
+	return nil
 }
