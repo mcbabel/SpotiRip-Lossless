@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	librespot "github.com/devgianlu/go-librespot"
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
@@ -217,12 +218,29 @@ func safeName(value string) string {
 	return safeNameForOS(value, runtime.GOOS)
 }
 
+func trimFileName(value string) string {
+	for {
+		trimmed := strings.Trim(strings.TrimSpace(value), ".")
+		if trimmed == value {
+			return trimmed
+		}
+		value = trimmed
+	}
+}
+
 func safeNameForOS(value, goos string) string {
 	value = regexp.MustCompile(`[\x00-\x1f/\\]+`).ReplaceAllString(value, "_")
 	if goos == "windows" {
 		value = regexp.MustCompile(`[<>:"|?*]+`).ReplaceAllString(value, "_")
 	}
-	value = strings.Trim(strings.TrimSpace(value), ".")
+	value = trimFileName(value)
+	if len(value) > 160 {
+		cut := 160
+		for cut > 0 && !utf8.RuneStart(value[cut]) {
+			cut--
+		}
+		value = trimFileName(value[:cut])
+	}
 	if value == "" {
 		return "Unknown"
 	}
@@ -235,9 +253,6 @@ func safeNameForOS(value, goos string) string {
 		if reserved {
 			value = "_" + value
 		}
-	}
-	if len(value) > 160 {
-		value = value[:160]
 	}
 	return value
 }
