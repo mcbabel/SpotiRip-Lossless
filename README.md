@@ -102,7 +102,7 @@ If a track does not offer FLAC, omit `--audio-quality flac`; the default `best` 
 ./spotirip-lossless "https://open.spotify.com/episode/EPISODE_ID"
 ```
 
-Episode downloads currently support OGG Vorbis 96/160/320 and the unencrypted OGG Vorbis variant. Quality selection considers those supported formats and requires no WVD file. Metadata, cover art, duplicate detection, resume, and `--verify` use the same paths as music downloads. Episodes without a supported OGG offer fail with an explicit error; MP4/AAC podcast variants are not supported. The `--video` and `--video-only` options are reserved for music tracks.
+Episode downloads currently support OGG Vorbis 96/160/320, the unencrypted OGG Vorbis variant, and AAC 24. Quality selection considers those supported formats and requires no WVD file. Metadata, cover art, duplicate detection, resume, and `--verify` use the same paths as music downloads. Episodes without a supported offer fail with an explicit error; MP4 podcast variants are not supported. The `--video` and `--video-only` options are reserved for music tracks.
 
 ### Audio and music video
 
@@ -140,7 +140,7 @@ A link list contains one link per line. Empty lines and lines beginning with `#`
 | `-o, --output DIR` | Output directory; default: `downloads` |
 | `--credentials FILE` | Credential file path; default: `.spotify-credentials.json` |
 | `--select` | Interactively select an audio format |
-| `--audio-quality QUALITY` | `best`, `flac`, `ogg320`, or `ogg160` |
+| `--audio-quality QUALITY` | `best`, `flac`, `ogg320`, `ogg160`, or `aac` |
 | `--video` | Download audio and music video |
 | `--video-only` | Download only the music video |
 | `--video-quality PIXELS` | Maximum video height, such as `720` or `1080` |
@@ -171,8 +171,9 @@ A flat layout can be selected with:
 
 ## Audio and metadata behavior
 
-- `best` prefers FLAC and otherwise ranks offers by their actual average bitrate, using the format's nominal bitrate when the service does not provide one. Podcast selection is limited to verified OGG Vorbis formats.
-- Only formats the downloader can decrypt and package are offered: FLAC and Ogg Vorbis.
+- `best` prefers FLAC and otherwise ranks offers by their actual average bitrate, using the format's nominal bitrate when the service does not provide one. Podcast selection is limited to the verified OGG Vorbis and AAC 24 formats.
+- Only formats the downloader can decrypt and package are offered: FLAC, Ogg Vorbis, and AAC 24.
+- `--audio-quality aac` selects AAC 24, which Spotify delivers in its SpAC container. The downloader splits the container pages into HE-AAC v2 frames and writes an MP4 file; no WVD file is required.
 - Spotify sometimes refuses the license for a single file. In `best` mode the downloader then moves on to the next best offer and reports the change, for example `Spotify refused FLAC 24-bit (lossless) for this track; using Ogg Vorbis instead.` An explicit `--audio-quality` choice or `--select` is never changed silently; the error names the alternatives.
 - A fallback file is always downloaded from the start because it uses a different key.
 - When Spotify rate limits the account, license requests are retried for about five minutes. If the limit persists, the batch stops, reports how many downloads were not started, and keeps completed files.
