@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,17 +14,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
 	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
-	streamingpb "github.com/devgianlu/go-librespot/proto/spotify/streaming"
 	"github.com/devgianlu/go-librespot/session"
 	"github.com/mcbabel/SpotiRip-Lossless/internal/spotifyclean"
 )
@@ -202,45 +198,6 @@ func matchesAudioQuality(format metadatapb.AudioFile_Format, quality string) boo
 	return false
 }
 
-func chooseAudio(files []*audiofilespb.ExtendedAudioFile, interactive bool, quality string) (*audiofilespb.ExtendedAudioFile, error) {
-	available := make([]*audiofilespb.ExtendedAudioFile, 0, len(files))
-	for _, entry := range files {
-		if entry != nil && entry.File != nil && entry.File.Format != nil && matchesAudioQuality(entry.File.GetFormat(), quality) {
-			available = append(available, entry)
-		}
-	}
-	if len(available) == 0 {
-		return nil, fmt.Errorf("no audio file is available for this track or episode")
-	}
-	sort.SliceStable(available, func(i, j int) bool {
-		return audioQuality(available[i]) > audioQuality(available[j])
-	})
-	if !interactive {
-		return available[0], nil
-	}
-	fmt.Println("Available audio formats:")
-	for i, entry := range available {
-		fmt.Printf("  %d) %s\n", i+1, audioDescription(entry))
-	}
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		fmt.Print("Selection [1 = highest quality]: ")
-		input, err := reader.ReadString('\n')
-		if err != nil && len(input) == 0 {
-			return available[0], nil
-		}
-		input = strings.TrimSpace(input)
-		if input == "" {
-			return available[0], nil
-		}
-		choice, parseErr := strconv.Atoi(input)
-		if parseErr == nil && choice >= 1 && choice <= len(available) {
-			return available[choice-1], nil
-		}
-		fmt.Printf("Enter a number from 1 to %d.\n", len(available))
-	}
-}
-
 func audioExtension(format metadatapb.AudioFile_Format) string {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT:
@@ -285,7 +242,7 @@ func safeNameForOS(value, goos string) string {
 	return value
 }
 
-func download(ctx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
+func download(ctx context.Context, licenseCtx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
 	kind, id := splitSpotifyLink(options.link)
 	options.debug.Printf("download_start kind=%s id=%s audio_quality=%s video=%t video_only=%t", kind, id, options.audioQuality, options.video, options.videoOnly)
 	if kind == "episode" && (options.video || options.videoOnly) {
@@ -337,54 +294,48 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 		}
 		audioFiles = audioFilesResponse.Files
 	}
-	selected, err := chooseAudio(audioFiles, options.selectFormat, options.audioQuality)
-	if err != nil {
+	candidates := audioCandidates(audioFiles, options.audioQuality)
+	if len(candidates) == 0 {
 		if kind == "episode" {
 			return fmt.Errorf("no supported podcast audio format is available; supported formats: OGG Vorbis 96/160/320")
 		}
+		return candidateError(options.audioQuality)
+	}
+	start := 0
+	if options.selectFormat {
+		chosen, err := promptCandidate(candidates)
+		if err != nil {
+			return err
+		}
+		start = chosen
+	}
+	allowFallback := !options.selectFormat && (options.audioQuality == "" || options.audioQuality == "best")
+	choice, err := pickCandidate(candidates, start, allowFallback, func(file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
+		return acquireLicense(licenseCtx, sp, file)
+	})
+	if err != nil {
+		if isRateLimited(err) {
+			options.debug.Printf("rate_limited kind=%s id=%s", kind, id)
+		}
 		return err
 	}
+	selected := candidates[choice.index]
 	file := selected.File
+	engine := choice.engine
+	if engine != nil {
+		defer engine.Close()
+	}
+	fresh := choice.index != start
+	if len(choice.tried) > 0 {
+		refused := strings.Join(choice.tried, ", ")
+		fmt.Printf("Spotify refused %s for this track; using %s instead.\n", refused, audioDescription(selected))
+		options.debug.Printf("format_fallback refused=%q selected=%s", refused, file.GetFormat())
+	}
 	bitrate := int64(selected.AverageBitrate)
 	if bitrate == 0 {
 		bitrate = nominalAudioBitrate(file.GetFormat())
 	}
 	fmt.Printf("Audio file %x (%s, %d bit/s)\n", file.FileId, file.Format.String(), bitrate)
-
-	var engine *spotifyclean.Engine
-	if !isClearAudioFormat(file.GetFormat()) {
-		metadata, err := spotifyclean.ReadClientMetadata()
-		if err != nil {
-			return fmt.Errorf("client metadata: %w", err)
-		}
-		playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
-		if err != nil {
-			return fmt.Errorf("PlayPlay token: %w", err)
-		}
-		sp.SetAppVersion(metadata.AppVersion)
-		license, err := sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
-			Version:       ptr(metadata.PlayPlayVersion),
-			Token:         playPlayToken,
-			ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
-			Interactivity: ptr(streamingpb.Interactivity_DOWNLOAD),
-			Timestamp:     ptr(time.Now().Unix()),
-		})
-		if err != nil {
-			return fmt.Errorf("PlayPlay license: %w", err)
-		}
-		engine, err = spotifyclean.New()
-		if err != nil {
-			return err
-		}
-		defer engine.Close()
-		key, err := engine.Derive(license.RawResponse)
-		if err != nil {
-			return err
-		}
-		if err := engine.InitCipher(key); err != nil {
-			return err
-		}
-	}
 
 	resolved, err := sp.ResolveStorageInteractive(ctx, file.FileId, file.Format, false)
 	if err != nil {
@@ -416,7 +367,11 @@ func download(ctx context.Context, options cliOptions, sess *session.Session, cl
 		return err
 	}
 	partPath := outputPath + ".part"
-	out, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
+	partFlags := os.O_CREATE | os.O_RDWR
+	if fresh {
+		partFlags |= os.O_TRUNC
+	}
+	out, err := os.OpenFile(partPath, partFlags, 0o644)
 	if err != nil {
 		return fmt.Errorf("output file: %w", err)
 	}

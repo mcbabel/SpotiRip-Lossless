@@ -80,7 +80,7 @@ func TestEpisodeTrack(t *testing.T) {
 }
 
 func TestEpisodeRejectsVideo(t *testing.T) {
-	err := download(context.Background(), cliOptions{link: "spotify:episode:" + testEpisodeID, videoOnly: true}, nil, nil, nil)
+	err := download(context.Background(), context.Background(), cliOptions{link: "spotify:episode:" + testEpisodeID, videoOnly: true}, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "not supported for podcast episodes") {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -1,0 +1,196 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
+	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+	streamingpb "github.com/devgianlu/go-librespot/proto/spotify/streaming"
+	"github.com/devgianlu/go-librespot/spclient"
+	"github.com/mcbabel/SpotiRip-Lossless/internal/spotifyclean"
+)
+
+var errRateLimited = errors.New("Spotify is rate limiting this account")
+
+func supportedAudioFormat(format metadatapb.AudioFile_Format) bool {
+	switch format {
+	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT,
+		metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160,
+		metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
+		return true
+	}
+	return false
+}
+
+func isOggAudioFormat(format metadatapb.AudioFile_Format) bool {
+	switch format {
+	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160,
+		metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
+		return true
+	}
+	return false
+}
+
+func audioCandidates(files []*audiofilespb.ExtendedAudioFile, quality string) []*audiofilespb.ExtendedAudioFile {
+	available := make([]*audiofilespb.ExtendedAudioFile, 0, len(files))
+	for _, entry := range files {
+		if entry == nil || entry.File == nil || entry.File.Format == nil {
+			continue
+		}
+		if !supportedAudioFormat(entry.File.GetFormat()) || !matchesAudioQuality(entry.File.GetFormat(), quality) {
+			continue
+		}
+		available = append(available, entry)
+	}
+	sort.SliceStable(available, func(i, j int) bool {
+		return audioQuality(available[i]) > audioQuality(available[j])
+	})
+	return available
+}
+
+func candidateError(quality string) error {
+	switch quality {
+	case "aac":
+		return fmt.Errorf("AAC downloads are not supported yet; use FLAC or Ogg Vorbis")
+	case "", "best":
+		return fmt.Errorf("no supported audio format is available for this track; supported formats: FLAC and Ogg Vorbis")
+	default:
+		return fmt.Errorf("this track does not offer the requested format (%s)", quality)
+	}
+}
+
+func promptCandidate(candidates []*audiofilespb.ExtendedAudioFile) (int, error) {
+	fmt.Println("Available audio formats:")
+	for index, entry := range candidates {
+		fmt.Printf("  %d) %s\n", index+1, audioDescription(entry))
+	}
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print("Selection [1 = highest quality]: ")
+		input, err := reader.ReadString('\n')
+		if err != nil && len(input) == 0 {
+			return 0, nil
+		}
+		input = strings.TrimSpace(input)
+		if input == "" {
+			return 0, nil
+		}
+		choice, parseErr := strconv.Atoi(input)
+		if parseErr == nil && choice >= 1 && choice <= len(candidates) {
+			return choice - 1, nil
+		}
+		fmt.Printf("Enter a number from 1 to %d.\n", len(candidates))
+	}
+}
+
+func licenseStatus(err error) int {
+	var status *spclient.PlayPlayStatusError
+	if errors.As(err, &status) {
+		return status.StatusCode
+	}
+	return 0
+}
+
+func isLicenseRefused(err error) bool {
+	return licenseStatus(err) == http.StatusForbidden
+}
+
+func isRateLimited(err error) bool {
+	return licenseStatus(err) == http.StatusTooManyRequests
+}
+
+type licenseFunc func(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error)
+
+var acquireLicense licenseFunc = playPlayLicense
+
+func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
+	if isClearAudioFormat(file.GetFormat()) {
+		return nil, nil
+	}
+	metadata, err := spotifyclean.ReadClientMetadata()
+	if err != nil {
+		return nil, fmt.Errorf("client metadata: %w", err)
+	}
+	playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
+	if err != nil {
+		return nil, fmt.Errorf("PlayPlay token: %w", err)
+	}
+	sp.SetAppVersion(metadata.AppVersion)
+	license, err := sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
+		Version:       ptr(metadata.PlayPlayVersion),
+		Token:         playPlayToken,
+		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
+		Interactivity: ptr(streamingpb.Interactivity_DOWNLOAD),
+		Timestamp:     ptr(time.Now().Unix()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	engine, err := spotifyclean.New()
+	if err != nil {
+		return nil, err
+	}
+	key, err := engine.Derive(license.RawResponse)
+	if err != nil {
+		engine.Close()
+		return nil, err
+	}
+	if err := engine.InitCipher(key); err != nil {
+		engine.Close()
+		return nil, err
+	}
+	return engine, nil
+}
+
+type candidateChoice struct {
+	index  int
+	engine *spotifyclean.Engine
+	tried  []string
+}
+
+func pickCandidate(candidates []*audiofilespb.ExtendedAudioFile, start int, allowFallback bool, try func(*metadatapb.AudioFile) (*spotifyclean.Engine, error)) (candidateChoice, error) {
+	choice := candidateChoice{index: -1}
+	for index := start; index < len(candidates); index++ {
+		engine, err := try(candidates[index].File)
+		if err == nil {
+			choice.index = index
+			choice.engine = engine
+			return choice, nil
+		}
+		choice.tried = append(choice.tried, audioDescription(candidates[index]))
+		if isRateLimited(err) {
+			return choice, fmt.Errorf("%w: %w", errRateLimited, err)
+		}
+		if !isLicenseRefused(err) {
+			return choice, err
+		}
+		if !allowFallback {
+			return choice, refusedAlternativeError(candidates, start, choice.tried[0])
+		}
+	}
+	if len(choice.tried) == 0 {
+		return choice, errors.New("no audio candidate is available")
+	}
+	return choice, fmt.Errorf("Spotify refused the license for every available format (%s)", strings.Join(choice.tried, ", "))
+}
+
+func refusedAlternativeError(candidates []*audiofilespb.ExtendedAudioFile, start int, refused string) error {
+	alternatives := make([]string, 0, len(candidates)-start-1)
+	for index := start + 1; index < len(candidates); index++ {
+		alternatives = append(alternatives, audioDescription(candidates[index]))
+	}
+	if len(alternatives) == 0 {
+		return fmt.Errorf("Spotify refused %s for this track and no other supported format is available", refused)
+	}
+	return fmt.Errorf("Spotify refused %s for this track; available alternatives: %s", refused, strings.Join(alternatives, ", "))
+}
