@@ -47,6 +47,7 @@ func TestAudioCandidatesKeepsSupportedFormatsBestFirst(t *testing.T) {
 		metadatapb.AudioFile_OGG_VORBIS_320,
 		metadatapb.AudioFile_OGG_VORBIS_160,
 		metadatapb.AudioFile_OGG_VORBIS_96,
+		metadatapb.AudioFile_AAC_24,
 	}
 	got := formats(audioCandidates(allCandidates(), "best"))
 	if len(got) != len(want) {
@@ -64,7 +65,7 @@ func TestAudioCandidatesRespectsExplicitQuality(t *testing.T) {
 		"flac":   {metadatapb.AudioFile_FLAC_FLAC_24BIT, metadatapb.AudioFile_FLAC_FLAC},
 		"ogg320": {metadatapb.AudioFile_OGG_VORBIS_320},
 		"ogg160": {metadatapb.AudioFile_OGG_VORBIS_160},
-		"aac":    {},
+		"aac":    {metadatapb.AudioFile_AAC_24},
 	} {
 		got := formats(audioCandidates(allCandidates(), quality))
 		if len(got) != len(want) {
@@ -155,7 +156,7 @@ func TestPickCandidateKeepsOtherErrors(t *testing.T) {
 }
 
 func TestCandidateErrorForAAC(t *testing.T) {
-	if err := candidateError("aac"); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+	if err := candidateError("aac"); err == nil || !strings.Contains(err.Error(), "does not offer AAC") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

@@ -96,7 +96,7 @@ func TestEpisodeFormatSupport(t *testing.T) {
 		{Format: ptr(audioFormatOGGVorbis160000Unencrypted)},
 	}
 	supported := supportedEpisodeAudio(files)
-	if len(supported) != 2 || supported[0].GetFormat() != metadatapb.AudioFile_OGG_VORBIS_96 || supported[1].GetFormat() != audioFormatOGGVorbis160000Unencrypted {
+	if len(supported) != 3 || supported[0].GetFormat() != metadatapb.AudioFile_OGG_VORBIS_96 || supported[1].GetFormat() != metadatapb.AudioFile_AAC_24 || supported[2].GetFormat() != audioFormatOGGVorbis160000Unencrypted {
 		t.Fatalf("unexpected supported episode formats: %+v", supported)
 	}
 	entry := &audiofilespb.ExtendedAudioFile{File: supported[0]}

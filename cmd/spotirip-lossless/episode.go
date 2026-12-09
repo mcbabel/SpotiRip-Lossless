@@ -47,7 +47,8 @@ func supportedEpisodeAudio(files []*metadatapb.AudioFile) []*metadatapb.AudioFil
 		}
 		switch file.GetFormat() {
 		case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160,
-			metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
+			metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted,
+			metadatapb.AudioFile_AAC_24:
 			supported = append(supported, file)
 		}
 	}

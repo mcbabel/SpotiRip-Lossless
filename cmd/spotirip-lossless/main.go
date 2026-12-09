@@ -297,7 +297,7 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 	candidates := audioCandidates(audioFiles, options.audioQuality)
 	if len(candidates) == 0 {
 		if kind == "episode" {
-			return fmt.Errorf("no supported podcast audio format is available; supported formats: OGG Vorbis 96/160/320")
+			return fmt.Errorf("no supported podcast audio format is available; supported formats: OGG Vorbis 96/160/320 and AAC 24")
 		}
 		return candidateError(options.audioQuality)
 	}
@@ -541,6 +541,9 @@ func validateAudio(path string, format metadatapb.AudioFile_Format) error {
 	case metadatapb.AudioFile_AAC_24, metadatapb.AudioFile_AAC_48, metadatapb.AudioFile_XHE_AAC_24, metadatapb.AudioFile_XHE_AAC_16, metadatapb.AudioFile_XHE_AAC_12:
 		valid = string(header[4:8]) == "ftyp" || header[0] == 0xff && header[1]&0xf0 == 0xf0
 	}
+	if isSpACAudioFormat(format) {
+		valid = string(header[:4]) == spacMagic
+	}
 	if !valid {
 		return fmt.Errorf("the decoded file does not match format %s", format.String())
 	}
@@ -548,6 +551,9 @@ func validateAudio(path string, format metadatapb.AudioFile_Format) error {
 }
 
 func normalizeAudio(path string, format metadatapb.AudioFile_Format) error {
+	if isSpACAudioFormat(format) {
+		return convertSpACToM4A(path)
+	}
 	switch format {
 	case metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160, metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
 	default:

@@ -26,10 +26,15 @@ func supportedAudioFormat(format metadatapb.AudioFile_Format) bool {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT,
 		metadatapb.AudioFile_OGG_VORBIS_96, metadatapb.AudioFile_OGG_VORBIS_160,
-		metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted:
+		metadatapb.AudioFile_OGG_VORBIS_320, audioFormatOGGVorbis160000Unencrypted,
+		metadatapb.AudioFile_AAC_24:
 		return true
 	}
 	return false
+}
+
+func isSpACAudioFormat(format metadatapb.AudioFile_Format) bool {
+	return format == metadatapb.AudioFile_AAC_24
 }
 
 func isOggAudioFormat(format metadatapb.AudioFile_Format) bool {
@@ -61,7 +66,7 @@ func audioCandidates(files []*audiofilespb.ExtendedAudioFile, quality string) []
 func candidateError(quality string) error {
 	switch quality {
 	case "aac":
-		return fmt.Errorf("AAC downloads are not supported yet; use FLAC or Ogg Vorbis")
+		return fmt.Errorf("this track does not offer AAC")
 	case "", "best":
 		return fmt.Errorf("no supported audio format is available for this track; supported formats: FLAC and Ogg Vorbis")
 	default:
