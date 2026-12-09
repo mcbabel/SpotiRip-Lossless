@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	librespot "github.com/devgianlu/go-librespot"
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
@@ -20,6 +21,8 @@ type batchResult struct {
 	path string
 	err  error
 }
+
+var errNotStarted = errors.New("not started")
 
 type playlistInfo struct {
 	name string
@@ -242,6 +245,9 @@ func run(ctx context.Context, options cliOptions) error {
 	if options.selectFormat {
 		workers = 1
 	}
+	licenseCtx, cancelLicenses := context.WithCancel(ctx)
+	defer cancelLicenses()
+	var rateLimited atomic.Bool
 	jobs := make(chan string)
 	results := make(chan batchResult, len(links))
 	var workersWG sync.WaitGroup
@@ -258,6 +264,10 @@ func run(ctx context.Context, options cliOptions) error {
 				}
 			}()
 			for link := range jobs {
+				if rateLimited.Load() {
+					results <- batchResult{link: link, err: errNotStarted}
+					continue
+				}
 				jobOptions := options
 				jobOptions.link = link
 				if sess == nil && sessionErr == nil {
@@ -268,13 +278,24 @@ func run(ctx context.Context, options cliOptions) error {
 					continue
 				}
 				var path string
-				err := download(ctx, jobOptions, sess, client, &path)
+				err := download(ctx, licenseCtx, jobOptions, sess, client, &path)
+				if err != nil {
+					if errors.Is(err, errRateLimited) {
+						rateLimited.Store(true)
+						cancelLicenses()
+					} else if rateLimited.Load() {
+						err = errNotStarted
+					}
+				}
 				results <- batchResult{link: link, path: path, err: err}
 			}
 		}()
 	}
 	go func() {
 		for _, link := range links {
+			if rateLimited.Load() {
+				break
+			}
 			jobs <- link
 		}
 		close(jobs)
@@ -282,25 +303,42 @@ func run(ctx context.Context, options cliOptions) error {
 	workersWG.Wait()
 	close(results)
 	var failures []string
+	received, succeeded, notStarted := 0, 0, 0
 	for result := range results {
+		received++
 		if result.path != "" {
 			paths[result.link] = result.path
 		}
-		if result.err != nil {
-			if errors.Is(result.err, errDuplicate) {
-				continue
-			}
-			failures = append(failures, fmt.Sprintf("%s: %v", result.link, result.err))
+		if result.err == nil || errors.Is(result.err, errDuplicate) {
+			succeeded++
+			continue
 		}
+		if errors.Is(result.err, errNotStarted) {
+			notStarted++
+			continue
+		}
+		failures = append(failures, fmt.Sprintf("%s: %v", result.link, result.err))
 	}
-	fmt.Printf("Downloads completed: %d succeeded, %d failed\n", len(links)-len(failures), len(failures))
+	notStarted += len(links) - received
+	fmt.Printf("Downloads completed: %d succeeded, %d failed", succeeded, len(failures))
+	if notStarted > 0 {
+		fmt.Printf(", %d not started", notStarted)
+	}
+	fmt.Println()
 	if playlist != nil {
 		if err := savePlaylist(options.outputDir, playlist, allLinks, paths); err != nil {
 			failures = append(failures, err.Error())
 		}
 	}
+	var messages []string
 	if len(failures) > 0 {
-		return fmt.Errorf("failed downloads:\n%s", strings.Join(failures, "\n"))
+		messages = append(messages, fmt.Sprintf("failed downloads:\n%s", strings.Join(failures, "\n")))
+	}
+	if rateLimited.Load() {
+		messages = append(messages, fmt.Sprintf("%v; wait and run the command again, completed files are kept", errRateLimited))
+	}
+	if len(messages) > 0 {
+		return errors.New(strings.Join(messages, "\n"))
 	}
 	return nil
 }
