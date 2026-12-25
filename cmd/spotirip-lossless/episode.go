@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/hex"
+	"fmt"
+
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
 )
 
@@ -57,4 +60,13 @@ func supportedEpisodeAudio(files []*metadatapb.AudioFile) []*metadatapb.AudioFil
 
 func isClearAudioFormat(format metadatapb.AudioFile_Format) bool {
 	return format == audioFormatOGGVorbis160000Unencrypted
+}
+
+func episodeVideoManifestID(episode *metadatapb.Episode) (string, error) {
+	for _, file := range episode.GetVideo() {
+		if len(file.GetFileId()) > 0 {
+			return hex.EncodeToString(file.GetFileId()), nil
+		}
+	}
+	return "", fmt.Errorf("no video is available for this episode")
 }

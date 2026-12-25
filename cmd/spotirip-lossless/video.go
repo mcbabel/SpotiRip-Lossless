@@ -76,14 +76,21 @@ func (m *videoManifest) content() (*videoContent, error) {
 	return &m.Contents[0], nil
 }
 
-func (m *videoManifest) encryption() (videoEncryptionInfo, error) {
+func (m *videoManifest) encryptionInfos() ([]videoEncryptionInfo, error) {
 	content, err := m.content()
 	if err != nil {
-		return videoEncryptionInfo{}, err
+		return nil, err
 	}
-	infos := content.EncryptionInfos
-	if len(infos) == 0 {
-		infos = m.EncryptionInfos
+	if len(content.EncryptionInfos) > 0 {
+		return content.EncryptionInfos, nil
+	}
+	return m.EncryptionInfos, nil
+}
+
+func (m *videoManifest) encryption() (videoEncryptionInfo, error) {
+	infos, err := m.encryptionInfos()
+	if err != nil {
+		return videoEncryptionInfo{}, err
 	}
 	for _, info := range infos {
 		if info.KeySystem == "widevine" && info.EncryptionScheme == "cenc/ctr" && info.LicenseServerEndpoint != "" && info.EncryptionData != "" {
@@ -208,6 +215,21 @@ func acquireWidevineKeys(ctx context.Context, sp *spclient.Spclient, info videoE
 		return nil, fmt.Errorf("Widevine license contains no content key")
 	}
 	return keys, nil
+}
+
+func acquireVideoKeys(ctx context.Context, sp *spclient.Spclient, manifest *videoManifest, wvdPath string) ([]*widevine.Key, error) {
+	infos, err := manifest.encryptionInfos()
+	if err != nil {
+		return nil, err
+	}
+	if len(infos) == 0 {
+		return nil, nil
+	}
+	encryption, err := manifest.encryption()
+	if err != nil {
+		return nil, err
+	}
+	return acquireWidevineKeys(ctx, sp, encryption, wvdPath)
 }
 
 func manifestURL(base string, template string, profile videoProfile) string {
@@ -538,6 +560,10 @@ func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Clie
 	if err != nil {
 		return err
 	}
+	return downloadVideoManifest(ctx, sp, client, manifestID, track, options)
+}
+
+func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *http.Client, manifestID string, track *metadatapb.Track, options cliOptions) error {
 	response, err := sp.Request(ctx, http.MethodGet, "/manifests/v9/json/sources/"+manifestID+"/options/supports_drm", nil, http.Header{
 		"Origin":  []string{"https://xpui.app.spotify.com"},
 		"Referer": []string{"https://xpui.app.spotify.com/"},
@@ -563,11 +589,7 @@ func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Clie
 		return err
 	}
 	fmt.Printf("Video: %dx%d, %.1f Mbit/s; AAC: %.0f kbit/s\n", video.VideoWidth, video.VideoHeight, float64(video.MaxBitrate)/1e6, float64(audio.MaxBitrate)/1000)
-	encryption, err := manifest.encryption()
-	if err != nil {
-		return err
-	}
-	keys, err := acquireWidevineKeys(ctx, sp, encryption, options.wvdPath)
+	keys, err := acquireVideoKeys(ctx, sp, &manifest, options.wvdPath)
 	if err != nil {
 		return err
 	}
@@ -611,11 +633,15 @@ func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Clie
 	); err != nil {
 		return err
 	}
-	if err := runTwo(
-		func() error { return decryptMP4(videoEncrypted, videoDecrypted, keys) },
-		func() error { return decryptMP4(audioEncrypted, audioDecrypted, keys) },
-	); err != nil {
-		return err
+	videoSource, audioSource := videoEncrypted, audioEncrypted
+	if keys != nil {
+		if err := runTwo(
+			func() error { return decryptMP4(videoEncrypted, videoDecrypted, keys) },
+			func() error { return decryptMP4(audioEncrypted, audioDecrypted, keys) },
+		); err != nil {
+			return err
+		}
+		videoSource, audioSource = videoDecrypted, audioDecrypted
 	}
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -629,7 +655,7 @@ func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Clie
 	if cover != "" {
 		defer os.Remove(cover)
 	}
-	if err := muxVideo(ctx, ffmpeg, videoDecrypted, audioDecrypted, outputPath, subtitleFiles, cover, track, options.link); err != nil {
+	if err := muxVideo(ctx, ffmpeg, videoSource, audioSource, outputPath, subtitleFiles, cover, track, options.link); err != nil {
 		return err
 	}
 	if options.verify {

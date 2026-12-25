@@ -4,6 +4,10 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ## Unreleased
 
+### Added
+
+- Download the video of podcast episodes with `--video` and `--video-only`; episode video segments are not DRM protected, so no WVD file is required
+
 ### Changed
 
 - Fall back to the streaming license when Spotify refuses or rate limits the download license, so downloads keep working while the download quota is exhausted

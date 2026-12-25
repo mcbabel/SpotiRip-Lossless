@@ -260,26 +260,32 @@ func safeNameForOS(value, goos string) string {
 func download(ctx context.Context, licenseCtx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
 	kind, id := splitSpotifyLink(options.link)
 	options.debug.Printf("download_start kind=%s id=%s audio_quality=%s video=%t video_only=%t", kind, id, options.audioQuality, options.video, options.videoOnly)
-	if kind == "episode" && (options.video || options.videoOnly) {
-		return fmt.Errorf("video options are not supported for podcast episodes")
-	}
 	sp := sess.Spclient()
 	outputDir := options.outputDir
 	var track *metadatapb.Track
 	var mediaID librespot.SpotifyId
 	var audioFiles []*audiofilespb.ExtendedAudioFile
+	var episode *metadatapb.Episode
 	if kind == "episode" {
 		episodeID, err := librespot.SpotifyIdFromBase62(librespot.SpotifyIdTypeEpisode, id)
 		if err != nil {
 			return err
 		}
-		var episode metadatapb.Episode
-		if err := sp.ExtendedMetadataSimple(ctx, *episodeID, extmetadatapb.ExtensionKind_EPISODE_V4, &episode); err != nil {
+		var current metadatapb.Episode
+		if err := sp.ExtendedMetadataSimple(ctx, *episodeID, extmetadatapb.ExtensionKind_EPISODE_V4, &current); err != nil {
 			return fmt.Errorf("episode metadata: %w", err)
 		}
+		episode = &current
 		mediaID = *episodeID
 		options.link = canonicalTrack(mediaID.Uri())
-		track = episodeTrack(&episode)
+		track = episodeTrack(episode)
+		if options.videoOnly {
+			manifestID, err := episodeVideoManifestID(episode)
+			if err != nil {
+				return err
+			}
+			return downloadVideoManifest(ctx, sp, client, manifestID, track, options)
+		}
 		for _, file := range supportedEpisodeAudio(episode.Audio) {
 			audioFiles = append(audioFiles, &audiofilespb.ExtendedAudioFile{File: file})
 		}
@@ -523,8 +529,17 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 				fmt.Printf("Validated: %s\n", outputPath)
 			}
 			if options.video {
-				if err := downloadVideo(ctx, sp, client, track, options); err != nil {
-					return fmt.Errorf("video download: %w", err)
+				var videoErr error
+				if episode != nil {
+					var manifestID string
+					if manifestID, videoErr = episodeVideoManifestID(episode); videoErr == nil {
+						videoErr = downloadVideoManifest(ctx, sp, client, manifestID, track, options)
+					}
+				} else {
+					videoErr = downloadVideo(ctx, sp, client, track, options)
+				}
+				if videoErr != nil {
+					return fmt.Errorf("video download: %w", videoErr)
 				}
 			}
 			return nil
@@ -756,9 +771,9 @@ func parseArguments(args []string) (cliOptions, error) {
 func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "Usage: spotirip-lossless [-o downloads] [--select] [--video] <Spotify-Song-Link>")
 	fmt.Fprintln(writer, "  --select       Interactively select the audio format")
-	fmt.Fprintln(writer, "  --video        Also download the available music video")
-	fmt.Fprintln(writer, "  --video-only   Download only the music video")
-	fmt.Fprintln(writer, "  --wvd          Widevine device file for --video")
+	fmt.Fprintln(writer, "  --video        Also download the available music video or episode video")
+	fmt.Fprintln(writer, "  --video-only   Download only the music video or episode video")
+	fmt.Fprintln(writer, "  --wvd          Widevine device file for DRM-protected videos")
 	fmt.Fprintln(writer, "  -o, --output   Output directory")
 	fmt.Fprintln(writer, "  --credentials  Credential file path")
 	fmt.Fprintln(writer, "  --concurrent   1-3 concurrent downloads (default: 2)")

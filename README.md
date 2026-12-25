@@ -102,7 +102,7 @@ If a track does not offer FLAC, omit `--audio-quality flac`; the default `best` 
 ./spotirip-lossless "https://open.spotify.com/episode/EPISODE_ID"
 ```
 
-Episode downloads currently support OGG Vorbis 96/160/320, the unencrypted OGG Vorbis variant, and AAC 24. Quality selection considers those supported formats and requires no WVD file. Metadata, cover art, duplicate detection, resume, and `--verify` use the same paths as music downloads. Episodes without a supported offer fail with an explicit error; MP4 podcast variants are not supported. The `--video` and `--video-only` options are reserved for music tracks.
+Episode downloads currently support OGG Vorbis 96/160/320, the unencrypted OGG Vorbis variant, and AAC 24. Quality selection considers those supported formats and requires no WVD file. Metadata, cover art, duplicate detection, resume, and `--verify` use the same paths as music downloads. Episodes without a supported offer fail with an explicit error; MP4 podcast variants are not supported. `--video` and `--video-only` also work for episodes that carry a video; episode video segments are not DRM protected, so no WVD file is required.
 
 ### Audio and music video
 

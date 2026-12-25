@@ -86,7 +86,7 @@ Podcast episodes use `EPISODE_V4` metadata. The downloader selects among OGG Vor
 
 The show name is used as artist and album, with the publisher as a fallback artist. Episode number, publish date, publisher, copyright, and cover art are mapped where available. The episode cover is preferred over the show cover.
 
-`--video` and `--video-only` are not supported for podcast episodes. The audio-quality selection, duplicate detection, resume, metadata, cover art, and `--verify` paths are shared with music tracks.
+`--video` and `--video-only` work for podcast episodes that carry a video. The video comes from the `video` entries of `EPISODE_V4`; the file ID of such an entry is the source ID of the same manifest endpoint that serves music videos. Episode video segments are not DRM protected, so neither a WVD file nor a PlayPlay license is involved; a manifest that does carry encryption information still goes through Widevine. An episode without a video returns an explicit error, and with `--video` the audio download is kept. The audio-quality selection, duplicate detection, resume, metadata, cover art, and `--verify` paths are shared with music tracks.
 
 ## Reproducibility
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -79,10 +78,17 @@ func TestEpisodeTrack(t *testing.T) {
 	}
 }
 
-func TestEpisodeRejectsVideo(t *testing.T) {
-	err := download(context.Background(), context.Background(), cliOptions{link: "spotify:episode:" + testEpisodeID, videoOnly: true}, nil, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "not supported for podcast episodes") {
+func TestEpisodeVideoManifestID(t *testing.T) {
+	if _, err := episodeVideoManifestID(&metadatapb.Episode{}); err == nil || !strings.Contains(err.Error(), "no video is available for this episode") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := episodeVideoManifestID(&metadatapb.Episode{Video: []*metadatapb.VideoFile{{}}}); err == nil {
+		t.Fatal("an empty video entry must not resolve")
+	}
+	episode := &metadatapb.Episode{Video: []*metadatapb.VideoFile{{}, {FileId: []byte{0xde, 0xad, 0xbe, 0xef}}}}
+	id, err := episodeVideoManifestID(episode)
+	if err != nil || id != "deadbeef" {
+		t.Fatalf("manifest ID = %q, %v", id, err)
 	}
 }
 

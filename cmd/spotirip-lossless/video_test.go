@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -101,5 +102,45 @@ func TestDownloadProfileResumesSegments(t *testing.T) {
 	}
 	if _, err := os.Stat(segmentDir); !os.IsNotExist(err) {
 		t.Fatalf("segment directory was not cleaned up: %v", err)
+	}
+}
+
+func TestVideoManifestEncryption(t *testing.T) {
+	clear := videoManifest{Contents: []videoContent{{}}}
+	infos, err := clear.encryptionInfos()
+	if err != nil || len(infos) != 0 {
+		t.Fatalf("clear manifest: %v, %d entries", err, len(infos))
+	}
+	if _, err := clear.encryption(); err == nil {
+		t.Fatal("a manifest without Widevine must not resolve an encryption entry")
+	}
+	if _, err := (&videoManifest{}).encryptionInfos(); err == nil {
+		t.Fatal("a manifest without media must fail")
+	}
+	entry := videoEncryptionInfo{KeySystem: "widevine", EncryptionScheme: "cenc/ctr", LicenseServerEndpoint: "/license", EncryptionData: "pssh"}
+	manifestLevel := videoManifest{Contents: []videoContent{{}}, EncryptionInfos: []videoEncryptionInfo{entry}}
+	if info, err := manifestLevel.encryption(); err != nil || info.EncryptionData != "pssh" {
+		t.Fatalf("manifest level encryption: %v", err)
+	}
+	contentLevel := videoManifest{Contents: []videoContent{{EncryptionInfos: []videoEncryptionInfo{entry}}}}
+	if info, err := contentLevel.encryption(); err != nil || info.EncryptionData != "pssh" {
+		t.Fatalf("content level encryption: %v", err)
+	}
+}
+
+func TestAcquireVideoKeys(t *testing.T) {
+	clear := &videoManifest{Contents: []videoContent{{}}}
+	keys, err := acquireVideoKeys(context.Background(), nil, clear, "")
+	if err != nil || keys != nil {
+		t.Fatalf("a clear manifest must not need a device file: %v", err)
+	}
+	protected := &videoManifest{Contents: []videoContent{{EncryptionInfos: []videoEncryptionInfo{{
+		KeySystem:             "widevine",
+		EncryptionScheme:      "cenc/ctr",
+		LicenseServerEndpoint: "/license",
+		EncryptionData:        "pssh",
+	}}}}}
+	if _, err := acquireVideoKeys(context.Background(), nil, protected, ""); err == nil || !strings.Contains(err.Error(), "--wvd") {
+		t.Fatalf("a protected manifest must require a device file: %v", err)
 	}
 }
