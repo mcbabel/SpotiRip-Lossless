@@ -162,19 +162,6 @@ func TestCandidateErrorForAAC(t *testing.T) {
 	}
 }
 
-func TestShouldTryStreamingLicense(t *testing.T) {
-	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
-		if !shouldTryStreamingLicense(licenseStatusError(status)) {
-			t.Fatalf("status %d should try the streaming license", status)
-		}
-	}
-	for _, err := range []error{errors.New("network down"), licenseStatusError(http.StatusInternalServerError)} {
-		if shouldTryStreamingLicense(err) {
-			t.Fatalf("%v should not try the streaming license", err)
-		}
-	}
-}
-
 func TestLicenseInteractivity(t *testing.T) {
 	streamingLicense.Store(false)
 	if got := licenseInteractivity(); got != streamingpb.Interactivity_DOWNLOAD {

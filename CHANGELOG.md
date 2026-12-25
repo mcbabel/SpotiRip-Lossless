@@ -10,7 +10,7 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ### Changed
 
-- Fall back to the streaming license when Spotify refuses or rate limits the download license, so downloads keep working while the download quota is exhausted
+- Fall back to the streaming license as soon as the download license fails, without waiting for the rate-limit retry window, so downloads keep working while the download quota is exhausted
 
 ### Fixed
 

@@ -736,6 +736,16 @@ func (c *Spclient) SetAppVersion(version string) {
 var playPlayLicenseMu sync.Mutex
 
 func (c *Spclient) PlayPlayRequest(ctx context.Context, fileId []byte, reqProto *streamingpb.PlayPlayLicenseRequest) (*streamingpb.PlayPlayLicenseResponse, error) {
+	return c.playPlayRequest(ctx, fileId, reqProto, false)
+}
+
+// PlayPlayRequestOnce is PlayPlayRequest without repeating the request on
+// network errors or transient statuses, so the caller sees the first answer.
+func (c *Spclient) PlayPlayRequestOnce(ctx context.Context, fileId []byte, reqProto *streamingpb.PlayPlayLicenseRequest) (*streamingpb.PlayPlayLicenseResponse, error) {
+	return c.playPlayRequest(ctx, fileId, reqProto, true)
+}
+
+func (c *Spclient) playPlayRequest(ctx context.Context, fileId []byte, reqProto *streamingpb.PlayPlayLicenseRequest, once bool) (*streamingpb.PlayPlayLicenseResponse, error) {
 	// Spotify's PlayPlay rate limit is account-wide, including separate sessions.
 	playPlayLicenseMu.Lock()
 	defer playPlayLicenseMu.Unlock()
@@ -754,7 +764,12 @@ func (c *Spclient) PlayPlayRequest(ctx context.Context, fileId []byte, reqProto 
 	header.Set("User-Agent", fmt.Sprintf("Spotify/%s Linux/0 (PC desktop)", appVersion))
 	header.Set("Content-Type", "application/x-www-form-urlencoded")
 	header.Set("Origin", c.baseUrl.Scheme+"://"+c.baseUrl.Host)
-	resp, err := c.Request(ctx, "POST", fmt.Sprintf("/playplay/v1/key/%x", fileId), nil, header, reqBody)
+	var resp *http.Response
+	if once {
+		resp, err = c.RequestOnce(ctx, "POST", fmt.Sprintf("/playplay/v1/key/%x", fileId), nil, header, reqBody)
+	} else {
+		resp, err = c.Request(ctx, "POST", fmt.Sprintf("/playplay/v1/key/%x", fileId), nil, header, reqBody)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,7 @@ SpotiRip Lossless includes or uses the following components. First-party licensi
 - Local source: `reference/go-librespot`
 - License: `reference/go-librespot/LICENSE`
 - Usage: Spotify authentication, protocol, metadata, and CDN access
-- Local changes: current Linux PlayPlay request, client version, and complete response preservation
+- Local changes: current Linux PlayPlay request, client version, complete response preservation, and a single-attempt PlayPlay request
 
 ## gowidevine
 

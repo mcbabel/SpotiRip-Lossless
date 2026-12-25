@@ -132,22 +132,22 @@ func licenseInteractivity() streamingpb.Interactivity {
 	return streamingpb.Interactivity_DOWNLOAD
 }
 
-func shouldTryStreamingLicense(err error) bool {
-	return isLicenseRefused(err) || isRateLimited(err)
-}
-
 func requestPlayPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile, metadata spotifyclean.ClientMetadata, interactivity streamingpb.Interactivity) (*streamingpb.PlayPlayLicenseResponse, error) {
 	playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
 	if err != nil {
 		return nil, fmt.Errorf("PlayPlay token: %w", err)
 	}
-	return sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
+	request := &streamingpb.PlayPlayLicenseRequest{
 		Version:       ptr(metadata.PlayPlayVersion),
 		Token:         playPlayToken,
 		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
 		Interactivity: ptr(interactivity),
 		Timestamp:     ptr(time.Now().Unix()),
-	})
+	}
+	if interactivity == streamingpb.Interactivity_DOWNLOAD {
+		return sp.PlayPlayRequestOnce(ctx, file.FileId, request)
+	}
+	return sp.PlayPlayRequest(ctx, file.FileId, request)
 }
 
 func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
@@ -160,10 +160,10 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 	}
 	sp.SetAppVersion(metadata.AppVersion)
 	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
-	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD && shouldTryStreamingLicense(err) {
+	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD {
 		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
 		if err == nil && streamingLicense.CompareAndSwap(false, true) {
-			fmt.Println("Spotify refused the download license; using the streaming license instead")
+			fmt.Println("Download license unavailable; using the streaming license instead")
 		}
 	}
 	if err != nil {
