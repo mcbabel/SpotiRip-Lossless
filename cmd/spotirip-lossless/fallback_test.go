@@ -8,6 +8,7 @@ import (
 
 	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+	streamingpb "github.com/devgianlu/go-librespot/proto/spotify/streaming"
 	"github.com/devgianlu/go-librespot/spclient"
 	"github.com/mcbabel/SpotiRip-Lossless/internal/spotifyclean"
 )
@@ -158,5 +159,30 @@ func TestPickCandidateKeepsOtherErrors(t *testing.T) {
 func TestCandidateErrorForAAC(t *testing.T) {
 	if err := candidateError("aac"); err == nil || !strings.Contains(err.Error(), "does not offer AAC") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestShouldTryStreamingLicense(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		if !shouldTryStreamingLicense(licenseStatusError(status)) {
+			t.Fatalf("status %d should try the streaming license", status)
+		}
+	}
+	for _, err := range []error{errors.New("network down"), licenseStatusError(http.StatusInternalServerError)} {
+		if shouldTryStreamingLicense(err) {
+			t.Fatalf("%v should not try the streaming license", err)
+		}
+	}
+}
+
+func TestLicenseInteractivity(t *testing.T) {
+	streamingLicense.Store(false)
+	if got := licenseInteractivity(); got != streamingpb.Interactivity_DOWNLOAD {
+		t.Fatalf("interactivity = %v, want DOWNLOAD", got)
+	}
+	streamingLicense.Store(true)
+	defer streamingLicense.Store(false)
+	if got := licenseInteractivity(); got != streamingpb.Interactivity_INTERACTIVE {
+		t.Fatalf("interactivity = %v, want INTERACTIVE", got)
 	}
 }

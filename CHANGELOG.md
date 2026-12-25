@@ -2,6 +2,12 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Changed
+
+- Fall back to the streaming license when Spotify refuses or rate limits the download license, so downloads keep working while the download quota is exhausted
+
 ## 2026.12.25.1
 
 ### Added

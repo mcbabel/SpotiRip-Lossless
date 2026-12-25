@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
@@ -118,6 +119,33 @@ type licenseFunc func(ctx context.Context, sp *spclient.Spclient, file *metadata
 
 var acquireLicense licenseFunc = playPlayLicense
 
+var streamingLicense atomic.Bool
+
+func licenseInteractivity() streamingpb.Interactivity {
+	if streamingLicense.Load() {
+		return streamingpb.Interactivity_INTERACTIVE
+	}
+	return streamingpb.Interactivity_DOWNLOAD
+}
+
+func shouldTryStreamingLicense(err error) bool {
+	return isLicenseRefused(err) || isRateLimited(err)
+}
+
+func requestPlayPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile, metadata spotifyclean.ClientMetadata, interactivity streamingpb.Interactivity) (*streamingpb.PlayPlayLicenseResponse, error) {
+	playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
+	if err != nil {
+		return nil, fmt.Errorf("PlayPlay token: %w", err)
+	}
+	return sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
+		Version:       ptr(metadata.PlayPlayVersion),
+		Token:         playPlayToken,
+		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
+		Interactivity: ptr(interactivity),
+		Timestamp:     ptr(time.Now().Unix()),
+	})
+}
+
 func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
 	if isClearAudioFormat(file.GetFormat()) {
 		return nil, nil
@@ -126,18 +154,14 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 	if err != nil {
 		return nil, fmt.Errorf("client metadata: %w", err)
 	}
-	playPlayToken, err := hex.DecodeString(metadata.PlayPlayToken)
-	if err != nil {
-		return nil, fmt.Errorf("PlayPlay token: %w", err)
-	}
 	sp.SetAppVersion(metadata.AppVersion)
-	license, err := sp.PlayPlayRequest(ctx, file.FileId, &streamingpb.PlayPlayLicenseRequest{
-		Version:       ptr(metadata.PlayPlayVersion),
-		Token:         playPlayToken,
-		ContentType:   ptr(streamingpb.ContentType_AUDIO_TRACK),
-		Interactivity: ptr(streamingpb.Interactivity_DOWNLOAD),
-		Timestamp:     ptr(time.Now().Unix()),
-	})
+	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
+	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD && shouldTryStreamingLicense(err) {
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
+		if err == nil && streamingLicense.CompareAndSwap(false, true) {
+			fmt.Println("Spotify refused the download license; using the streaming license instead")
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
