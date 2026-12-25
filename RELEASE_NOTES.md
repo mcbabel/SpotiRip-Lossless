@@ -1,29 +1,27 @@
-# SpotiRip Lossless 2026.12.25.1
+# SpotiRip Lossless 2026.12.26.1
 
-December 25, 2026
+December 26, 2026
 
 SpotiRip Lossless is a command-line downloader for Spotify tracks, podcast episodes, and music videos on Linux and Windows, using your own Spotify Premium account.
 
 ## New
 
-- Playlist downloads also save the playlist cover next to the M3U file.
-- Track starts in a batch are paced: the first track starts immediately, every following track starts after a randomized pause of 10 to 20 seconds, and every eighth track after a longer pause of 40 to 140 seconds. Request retries use jittered waits as well.
+- Podcast episodes that carry a video can be downloaded with `--video` and `--video-only`. Episode video segments are not DRM protected, so no WVD file is required.
 
 ## Changed
 
-- The downloader follows Spotify client 1.3.12.2781. The PlayPlay key derivation runs the new client's response handler chain, and the audio cipher uses the new keystream tables and the reduced cipher VMs.
-- Client metadata now reports version 1.3.12.2781, app version 131202781, and the matching PlayPlay token. Accounts that received HTTP 403 for the lossless offer with the previous client identity should retry with this release.
+- When Spotify refuses or rate limits the download license, the downloader switches to the streaming license at once instead of waiting for the rate-limit retry window. The audio and the derived key are identical; only the license request changes.
+- PlayPlay requests carry the client identification of the Spotify desktop client: client id, user agent, and the time zone and language of the local system.
 
 ## Fixed
 
-- Music videos are resolved through the video associations extension, because Spotify no longer fills the video reference on the audio track. The previous field is still used as a fallback.
+- A track that Spotify refuses under a stale ID is retried with the current track ID of the same recording. This covers albums that were taken down and re-listed, where the album still lists the old IDs. The match requires the same title, compatible artists, a duration within two seconds and, when both sides have one, the same ISRC.
 
 ## Verification
 
 - Unit and reference tests, and both release builds, on Linux and Windows
-- Real downloads with full decoding and `--verify`: three tracks as FLAC 24-bit, Ogg Vorbis 320, AAC 24, and a Widevine music video
-
-The reported HTTP 403 refusals could not be reproduced on the test account, which never received them. Confirmation from affected accounts is still required.
+- Real downloads with full decoding and `--verify`: three tracks as FLAC 24-bit, Ogg Vorbis 320, AAC 24, a Widevine music video, and a podcast episode with video and subtitles
+- The re-listed album from issue #10: all four tracks resolved to their current IDs, downloaded as FLAC and validated
 
 ## Requirements
 
@@ -42,7 +40,7 @@ Repeat a failing command with `--debug-log spotirip-debug.log`. Review the sanit
 - Spotify can refuse the lossless offer for an account or rate limit it for hours. The downloader reports this and falls back or stops, but it cannot remove a server-side limit.
 - AAC 48, xHE-AAC, and MP4 podcast variants are not supported.
 - Engine resources currently target Spotify 1.3.12.2781 on Linux x86-64.
-- Video downloads require a user-supplied Widevine L3 WVD device file.
+- Video downloads for music videos require a user-supplied Widevine L3 WVD device file; episode videos do not.
 
 ## License
 

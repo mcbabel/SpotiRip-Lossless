@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
-## Unreleased
+## 2026.12.26.1
 
 ### Added
 
