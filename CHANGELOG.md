@@ -4,8 +4,14 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ## Unreleased
 
+### Changed
+
+- Follow Spotify client 1.3.12.2781: the PlayPlay key derivation runs the new client's response handler chain, and the audio cipher uses the new keystream tables and the reduced cipher VMs
+- Client metadata now reports version 1.3.12.2781, app version 131202781 and the matching PlayPlay token
+
 ### Fixed
 
+- Resolve music videos through the video associations extension, because Spotify no longer fills the video reference on the audio track
 - Trim trailing whitespace and dots from output filenames repeatedly, so titles ending in " ." no longer produce names with a trailing space
 - Truncate overlong filenames at a UTF-8 character boundary and re-trim the result
 - Embed cover art and metadata in Ogg Vorbis files that carry extra bytes after the last page

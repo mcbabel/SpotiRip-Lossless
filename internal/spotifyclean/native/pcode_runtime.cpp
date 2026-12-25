@@ -1,11 +1,11 @@
 #include "pcode_runtime.h"
-#include "nested_vm.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -25,14 +25,21 @@ namespace {
 
 constexpr uint64_t kImageHeap = 0x40000000ULL;
 constexpr uint64_t kHeapSize = 0x1000000ULL;
-constexpr uint64_t kStack = 0x80000000ULL;
 constexpr uint64_t kStub = 0x50000000ULL;
 constexpr uint64_t kStop = 0x50100000ULL;
-constexpr uint64_t kHandler = 0x16262c0ULL;
-constexpr uint64_t kResult = 0x162705aULL;
-constexpr uint64_t kCipherInit = 0x251bde0ULL;
+constexpr uint64_t kFindObject = 0x50200000ULL;
+constexpr uint64_t kDeriveEntry = 0x1705140ULL;
+constexpr uint64_t kResult = 0x16d8841ULL;
+constexpr uint64_t kModuleSize = 0x3da9fc0ULL;
 constexpr uint64_t kPage = 4096;
 constexpr uint64_t kInstructionLimit = 200000000ULL;
+constexpr uint64_t kChainEntry = 0x16d7385ULL;
+constexpr uint64_t kChainStack = 0x7e0000000000ULL;
+constexpr uint64_t kChainThread = kChainStack + 0x3850ULL;
+constexpr uint64_t kChainContext = 0x7f0000000000ULL;
+constexpr uint64_t kChainBuffer = kChainContext + 0x1000ULL;
+constexpr uint64_t kChainBlock = kChainContext + 0x2000ULL;
+constexpr uint64_t kChainArena = 0x2000000ULL;
 constexpr uint8_t entropy[] = {
     0xb5, 0x6b, 0x01, 0xb4, 0xc0, 0x6c, 0x97, 0xbc,
     0x6b, 0xc4, 0x31, 0x82, 0x72, 0xd3, 0xdc, 0x16,
@@ -56,7 +63,8 @@ enum Opcode : uint8_t {
     intLeft, intRight, intSRight, intCarry, intSCarry, intSBorrow,
     intZext, intSext, intNegate, int2Comp, boolNegate, boolAnd, boolOr,
     boolXor, popcount, subpiece, floatMult, floatTrunc, callother,
-    int2Float, floatDiv, floatEqual, floatLess, floatNan,
+    int2Float, floatDiv, floatEqual, floatLess, floatNan, floatAdd,
+    floatSub, float2Float,
 };
 
 struct Varnode {
@@ -78,6 +86,18 @@ struct Instruction {
 };
 
 struct Range {
+    uint64_t start;
+    uint64_t end;
+};
+
+struct ChainCell {
+    uint64_t address;
+    uint32_t size;
+    uint8_t flags;
+    std::vector<uint8_t> value;
+};
+
+struct ChainRange {
     uint64_t start;
     uint64_t end;
 };
@@ -146,6 +166,96 @@ u128 floatingBits(double value, uint8_t size) {
     return bits;
 }
 
+bool isNan32(uint32_t bits) { return (bits & 0x7f800000u) == 0x7f800000u && (bits & 0x007fffffu) != 0; }
+
+bool isNan64(uint64_t bits) {
+    return (bits & 0x7ff0000000000000ull) == 0x7ff0000000000000ull && (bits & 0x000fffffffffffffull) != 0;
+}
+
+u128 floatAddBits(u128 a, u128 b, uint8_t size) {
+    if (size == 4) {
+        uint32_t x = static_cast<uint32_t>(low(a));
+        uint32_t y = static_cast<uint32_t>(low(b));
+        if (isNan32(x)) return x | 0x00400000u;
+        if (isNan32(y)) return y | 0x00400000u;
+        float fa, fb, fr;
+        std::memcpy(&fa, &x, 4);
+        std::memcpy(&fb, &y, 4);
+        fr = fa + fb;
+        uint32_t bits;
+        std::memcpy(&bits, &fr, 4);
+        return bits;
+    }
+    uint64_t x = low(a);
+    uint64_t y = low(b);
+    if (isNan64(x)) return x | 0x0008000000000000ull;
+    if (isNan64(y)) return y | 0x0008000000000000ull;
+    double da, db, dr;
+    std::memcpy(&da, &x, 8);
+    std::memcpy(&db, &y, 8);
+    dr = da + db;
+    uint64_t bits;
+    std::memcpy(&bits, &dr, 8);
+    return bits;
+}
+
+u128 floatSubBits(u128 a, u128 b, uint8_t size) {
+    if (size == 4) {
+        uint32_t x = static_cast<uint32_t>(low(a));
+        uint32_t y = static_cast<uint32_t>(low(b));
+        if (isNan32(x)) return x | 0x00400000u;
+        if (isNan32(y)) return y | 0x00400000u;
+        float fa, fb, fr;
+        std::memcpy(&fa, &x, 4);
+        std::memcpy(&fb, &y, 4);
+        fr = fa - fb;
+        uint32_t bits;
+        std::memcpy(&bits, &fr, 4);
+        return bits;
+    }
+    uint64_t x = low(a);
+    uint64_t y = low(b);
+    if (isNan64(x)) return x | 0x0008000000000000ull;
+    if (isNan64(y)) return y | 0x0008000000000000ull;
+    double da, db, dr;
+    std::memcpy(&da, &x, 8);
+    std::memcpy(&db, &y, 8);
+    dr = da - db;
+    uint64_t bits;
+    std::memcpy(&bits, &dr, 8);
+    return bits;
+}
+
+u128 float2FloatBits(u128 a, uint8_t from, uint8_t to) {
+    if (from == to) return a;
+    if (from == 4) {
+        uint32_t x = static_cast<uint32_t>(low(a));
+        if (isNan32(x)) {
+            uint64_t sign = static_cast<uint64_t>(x) & 0x80000000ull;
+            uint64_t mantissa = static_cast<uint64_t>(x) & 0x007fffffull;
+            return (sign << 32) | 0x7ff0000000000000ull | ((mantissa | 0x00400000ull) << 29);
+        }
+        float fa;
+        std::memcpy(&fa, &x, 4);
+        double dr = fa;
+        uint64_t bits;
+        std::memcpy(&bits, &dr, 8);
+        return bits;
+    }
+    uint64_t x = low(a);
+    if (isNan64(x)) {
+        uint64_t sign = x & 0x8000000000000000ull;
+        uint64_t mantissa = x & 0x000fffffffffffffull;
+        return (sign >> 32) | 0x7f800000ull | static_cast<uint32_t>((mantissa | 0x0008000000000000ull) >> 29);
+    }
+    double da;
+    std::memcpy(&da, &x, 8);
+    float fr = static_cast<float>(da);
+    uint32_t bits;
+    std::memcpy(&bits, &fr, 4);
+    return bits;
+}
+
 } // namespace
 
 struct clean_runtime {
@@ -153,7 +263,6 @@ struct clean_runtime {
     uint64_t fsbase = 0;
     uint64_t heap = 0;
     uint64_t heapBase = 0;
-    uint64_t cipher = 0;
     uint64_t pc = 0;
     size_t entropyOffset = 0;
     bool failed = false;
@@ -167,6 +276,11 @@ struct clean_runtime {
     std::vector<uint8_t> entropyOverride;
     uint64_t history[32]{};
     size_t historyCount = 0;
+    uint64_t entryRegisters[16]{};
+    uint64_t entryThread = 0;
+    uint64_t entryAddress = 0;
+    std::vector<ChainCell> chainCells;
+    std::vector<ChainRange> chainRanges;
 
     bool fail(const char *format, ...) {
         if (!failed) {
@@ -240,6 +354,7 @@ struct clean_runtime {
         if (imageCursor < kImageHeap || imageCursor > kImageHeap + kHeapSize) return fail("invalid heap in memory image");
         ranges.reserve(32);
         allocations.reserve(32);
+        bool relocated = false;
         for (uint32_t index = 0; index < count;) {
             Reader contents = reader;
             uint64_t rangeStart = 0;
@@ -261,6 +376,7 @@ struct clean_runtime {
             if (imageHeap) {
                 if (!heapBase && !mapHeap(imageCursor)) return false;
                 outputStart = heapBase + (rangeStart - kImageHeap);
+                relocated = true;
             } else if (!map(rangeStart, rangeEnd - rangeStart)) {
                 return false;
             }
@@ -273,14 +389,16 @@ struct clean_runtime {
             }
         }
         if (reader.position() != reader.size()) return fail("unexpected bytes in memory image");
-        if (!heapBase) return fail("memory image has no heap");
-        for (const Range &range : ranges) {
-            for (uint64_t address = range.start; address + sizeof(uint64_t) <= range.end; address += sizeof(uint64_t)) {
-                uint64_t value;
-                std::memcpy(&value, reinterpret_cast<const void *>(address), sizeof(value));
-                if (value < kImageHeap || value >= kImageHeap + kHeapSize) continue;
-                value = heapBase + (value - kImageHeap);
-                std::memcpy(reinterpret_cast<void *>(address), &value, sizeof(value));
+        if (!heapBase && !mapHeap(kImageHeap)) return false;
+        if (relocated) {
+            for (const Range &range : ranges) {
+                for (uint64_t address = range.start; address + sizeof(uint64_t) <= range.end; address += sizeof(uint64_t)) {
+                    uint64_t value;
+                    std::memcpy(&value, reinterpret_cast<const void *>(address), sizeof(value));
+                    if (value < kImageHeap || value >= kImageHeap + kHeapSize) continue;
+                    value = heapBase + (value - kImageHeap);
+                    std::memcpy(reinterpret_cast<void *>(address), &value, sizeof(value));
+                }
             }
         }
         return true;
@@ -331,7 +449,7 @@ struct clean_runtime {
             for (uint16_t op = 0; op < operations; op++) {
                 uint8_t opcode, inputs;
                 Operation operation{};
-                if (!reader.get(opcode) || !reader.get(inputs) || opcode > floatNan || inputs > 3) return fail("invalid operation");
+                if (!reader.get(opcode) || !reader.get(inputs) || opcode > float2Float || inputs > 3) return fail("invalid operation");
                 operation.opcode = static_cast<Opcode>(opcode);
                 Varnode *nodes[] = {&operation.output, &operation.inputs[0], &operation.inputs[1], &operation.inputs[2]};
                 for (size_t node = 0; node <= inputs; node++) {
@@ -391,7 +509,52 @@ struct clean_runtime {
     }
 
     void setReg64(uint64_t offset, uint64_t value) { std::memcpy(registers + offset, &value, sizeof(value)); }
-    uint64_t allocate(uint64_t size) {
+
+    static std::vector<uint8_t> number(uint64_t value, uint32_t size) {
+        std::vector<uint8_t> bytes(size, 0);
+        for (uint32_t index = 0; index < size && index < 8; index++) {
+            bytes[index] = static_cast<uint8_t>(value >> (8 * index));
+        }
+        return bytes;
+    }
+
+    bool buildChainEnvironment() {
+        const uint64_t rdi = kChainContext + 0x10000ULL;
+        const uint64_t rsi = kChainContext + 0x1000000ULL;
+        entryAddress = base + kChainEntry;
+        entryRegisters[0] = kChainContext;
+        entryRegisters[1] = 0x10;
+        entryRegisters[2] = kChainContext;
+        entryRegisters[3] = rsi - 0x18;
+        entryRegisters[4] = kChainStack;
+        entryRegisters[5] = kChainContext + 0x1010000ULL;
+        entryRegisters[6] = rsi;
+        entryRegisters[7] = rdi;
+        entryRegisters[8] = 4;
+        entryRegisters[9] = kChainContext + 0x1008000ULL;
+        entryRegisters[10] = 0x40;
+        entryRegisters[11] = 0x40;
+        entryRegisters[12] = kChainContext - 0x48;
+        entryRegisters[13] = kChainContext + 0x1020000ULL;
+        entryRegisters[14] = rdi;
+        entryRegisters[15] = rsi;
+        entryThread = kChainThread;
+        chainCells = {
+            {kChainThread, 8, 0, number(kChainThread, 8)},
+            {kChainThread - 0x40, 8, 0, number(kChainBlock, 8)},
+            {kChainContext, 1, 0, number(0x21, 1)},
+            {kChainContext + 8, 8, 0, number(24, 8)},
+            {kChainContext + 0x10, 8, 0, number(kChainBuffer, 8)},
+            {kChainBuffer, 24, 1, number(0, 24)},
+        };
+        chainRanges = {
+            {kChainStack - 0x200000ULL, kChainThread + 0x10000ULL},
+            {kChainContext - 0x1000ULL, kChainContext + kChainArena},
+        };
+        return true;
+    }
+
+    uint64_t allocate(uint64_t size, bool zeroed) {
         heap = (heap + 15) & ~15ULL;
         uint64_t result = heap;
         heap += size ? size : 1;
@@ -399,12 +562,18 @@ struct clean_runtime {
             fail("heap exhausted");
             return 0;
         }
+        if (zeroed && size) {
+            std::vector<uint8_t> zeros(size, 0);
+            if (!write(result, zeros.data(), zeros.size())) return 0;
+        }
         return result;
     }
 
     bool returnExternal(uint64_t value) {
         uint64_t stack = reg64(0x20), destination;
         if (!readNumber(stack, destination)) return false;
+        static const uint64_t kCallerSaved[] = {0x8, 0x10, 0x30, 0x38, 0x80, 0x88, 0x90, 0x98};
+        for (uint64_t offset : kCallerSaved) setReg64(offset, 0);
         setReg64(0, value);
         setReg64(0x20, stack + 8);
         pc = destination;
@@ -435,9 +604,9 @@ struct clean_runtime {
             std::vector<uint8_t> data(third, static_cast<uint8_t>(second));
             return write(first, data.data(), data.size()) && returnExternal(first);
         }
-        if (!std::strcmp(name, "malloc") || !std::strcmp(name, "realloc")) return returnExternal(allocate(first));
-        if (!std::strcmp(name, "aligned_alloc")) return returnExternal(allocate(second));
-        if (!std::strcmp(name, "calloc")) return returnExternal(allocate(first * second));
+        if (!std::strcmp(name, "malloc") || !std::strcmp(name, "realloc")) return returnExternal(allocate(first, false));
+        if (!std::strcmp(name, "aligned_alloc")) return returnExternal(allocate(second, false));
+        if (!std::strcmp(name, "calloc")) return returnExternal(allocate(first * second, true));
         if (!std::strcmp(name, "read")) {
             std::vector<uint8_t> data(third);
             const uint8_t *source = entropyOverride.empty() ? entropy : entropyOverride.data();
@@ -462,20 +631,43 @@ struct clean_runtime {
             return fail("fatal external call: %s", name);
         }
         if (!std::strcmp(name, "open")) return returnExternal(3);
+        if (!std::strcmp(name, "free")) return returnExternal(8);
+        if (!std::strcmp(name, "dlsym")) return returnExternal(kFindObject);
         return returnExternal(0);
     }
 
-    bool runNested() {
-        uint64_t variant = pc - base;
-        if (variant != 0x164e310 && variant != 0x164e400 && variant != 0x25ad720 && variant != 0x25ad810) return false;
-        uint64_t source = reg64(0x38), length = reg64(0x30), state = reg64(0x10);
-        if (nested_run_state(variant, reinterpret_cast<const uint8_t *>(source), length, reinterpret_cast<uintptr_t *>(state)) != 0) {
-            fail("could not execute nested VM %#llx", variant);
-            return true;
+    bool emulateFindObject() {
+        uint64_t result = reg64(0x30), address = reg64(0x38);
+        if (address < base || address >= base + kModuleSize) return fail("object lookup outside the module at %#llx", address);
+        uint32_t magic = 0;
+        if (!readNumber(base, magic) || magic != 0x464c457f) return fail("module image has no ELF header");
+        uint64_t offset = 0;
+        uint16_t entrySize = 0, count = 0;
+        if (!readNumber(base + 0x20, offset) || !readNumber(base + 0x36, entrySize) ||
+            !readNumber(base + 0x38, count)) return false;
+        uint64_t ehFrame = 0, ehFrameHdr = 0, headerSize = 0;
+        for (uint16_t index = 0; index < count; index++) {
+            uint64_t entry = base + offset + static_cast<uint64_t>(index) * entrySize;
+            uint32_t kind = 0;
+            uint64_t vaddr = 0, filesz = 0;
+            if (!readNumber(entry, kind) || !readNumber(entry + 0x10, vaddr) ||
+                !readNumber(entry + 0x20, filesz)) return false;
+            if (kind == 0x6474e550) {
+                ehFrame = base + vaddr;
+            } else if (kind == 0x6474e551) {
+                ehFrameHdr = base + vaddr;
+                headerSize = filesz;
+            }
         }
-        uint64_t destination = 0;
-        uint64_t stack = reg64(0x20);
-        if (!readNumber(stack, destination)) return true;
+        const uint64_t fields[7] = {0, base, base + kModuleSize, 0, ehFrame, ehFrameHdr, headerSize};
+        for (size_t index = 0; index < 7; index++) {
+            if (!writeNumber(result + index * 8, fields[index])) return false;
+        }
+        uint64_t stack = reg64(0x20), destination;
+        if (!readNumber(stack, destination)) return false;
+        setReg64(0x0, 0);
+        setReg64(0x10, base + kModuleSize);
+        setReg64(0x90, result);
         setReg64(0x20, stack + 8);
         pc = destination;
         return true;
@@ -617,6 +809,9 @@ struct clean_runtime {
             case floatEqual: result = asDouble(a, in[0].size) == asDouble(b, in[1].size); break;
             case floatLess: result = asDouble(a, in[0].size) < asDouble(b, in[1].size); break;
             case floatNan: result = std::isnan(asDouble(a, in[0].size)); break;
+            case floatAdd: result = floatAddBits(a, b, size); break;
+            case floatSub: result = floatSubBits(a, b, size); break;
+            case float2Float: result = float2FloatBits(a, in[0].size, size); break;
             }
             if (operation.opcode != branch && operation.opcode != cbranch && operation.opcode != branchind &&
                 operation.opcode != call && operation.opcode != callind && operation.opcode != ret &&
@@ -635,30 +830,50 @@ struct clean_runtime {
         }
     }
 
-    bool prepareThread() {
+    bool prepareChain(const void *response) {
+        for (const ChainRange &range : chainRanges) {
+            const uint64_t start = range.start & ~0xfffULL;
+            const uint64_t end = (range.end + 0xfffULL) & ~0xfffULL;
+            if (end <= start || !map(start, end - start)) return false;
+        }
+        for (const ChainCell &cell : chainCells) {
+            if (cell.flags & 1) {
+                if (!write(cell.address, response, 24)) return false;
+                continue;
+            }
+            if (!write(cell.address, cell.value.data(), cell.value.size())) return false;
+        }
+        static const uint64_t kRegisterOffsets[16] = {0x0, 0x8, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38,
+                                                     0x80, 0x88, 0x90, 0x98, 0xa0, 0xa8, 0xb0, 0xb8};
+        for (size_t index = 0; index < 16; index++) {
+            setReg64(kRegisterOffsets[index], entryRegisters[index]);
+        }
+        fsbase = entryThread;
         setReg64(0x110, fsbase);
-        writeNumber(fsbase, fsbase);
-        writeNumber(fsbase + 0x28, 0x3736353433323130ULL);
         uint32_t mxcsr = 0x1f80;
         std::memcpy(registers + 0x1090, &mxcsr, sizeof(mxcsr));
+        registers[0x204] = 1;
+        registers[0x209] = 1;
+        setReg64(0x280, 0x212);
         return !failed;
     }
 
     int run(uint64_t start, uint8_t *result) {
         pc = start;
+        uint64_t keyAddress = 0;
         for (uint64_t count = 0; count < kInstructionLimit && !failed; count++) {
             if (pc == kStop) return 0;
+            if (pc == base + kDeriveEntry) keyAddress = reg64(0x10);
             if (result && pc == base + kResult) {
-                uint64_t stack = reg64(0x20);
-                if (!read(stack + 0x10d0, result, 28)) return -1;
-                return 0;
+                if (!keyAddress) return fail("the derivation did not provide a key address"), -1;
+                return read(keyAddress, result, 28) ? 0 : -1;
+            }
+            if (pc == kFindObject) {
+                if (!emulateFindObject()) return -1;
+                continue;
             }
             if (pc >= kStub && pc < kStop) {
                 if (!runExternal()) return -1;
-                continue;
-            }
-            if (runNested()) {
-                if (failed) return -1;
                 continue;
             }
             auto found = addresses.find(pc);
@@ -685,7 +900,8 @@ clean_runtime *clean_open(const void *program, size_t program_size, const void *
         std::snprintf(error, error_size, "allocating runtime");
         return nullptr;
     }
-    if (!runtime->loadMemory(memory, memory_size) || !runtime->loadProgram(program, program_size)) {
+    if (!runtime->loadMemory(memory, memory_size) || !runtime->loadProgram(program, program_size) ||
+        !runtime->buildChainEnvironment()) {
         std::snprintf(error, error_size, "%s", runtime->error.c_str());
         clean_close(runtime);
         return nullptr;
@@ -696,23 +912,9 @@ clean_runtime *clean_open(const void *program, size_t program_size, const void *
 int clean_derive(clean_runtime *runtime, const void *response, size_t response_size, uint8_t result[28]) {
     if (!runtime || runtime->failed) return -1;
     if (response_size != 24) return runtime->fail("expected a 24-byte PlayPlay response"), -1;
-    uint64_t input = runtime->allocate(24), string = runtime->allocate(24);
-    uint64_t first = runtime->allocate(4096), second = runtime->allocate(4096);
-    if (runtime->failed) return -1;
-    runtime->write(input, response, 24);
-    runtime->writeNumber(string, 33ULL);
-    runtime->writeNumber(string + 8, 24ULL);
-    runtime->writeNumber(string + 16, input);
-    runtime->writeNumber(second + 0x68, 1U);
-    uint64_t stack = kStack + 0x1f0000;
-    runtime->writeNumber(stack, kStop);
-    runtime->setReg64(0x20, stack);
-    runtime->setReg64(0x38, first);
-    runtime->setReg64(0x30, second);
-    runtime->setReg64(0x10, string);
-    runtime->prepareThread();
+    if (!runtime->prepareChain(response)) return -1;
     runtime->entropyOffset = 0;
-    return runtime->run(runtime->base + kHandler, result);
+    return runtime->run(runtime->entryAddress, result);
 }
 
 int clean_set_entropy(clean_runtime *runtime, const void *data, size_t size) {
@@ -721,64 +923,6 @@ int clean_set_entropy(clean_runtime *runtime, const void *data, size_t size) {
     runtime->entropyOverride.assign(bytes, bytes + size);
     runtime->entropyOffset = 0;
     return 0;
-}
-
-int clean_init_cipher(clean_runtime *runtime, const uint8_t key[28]) {
-    if (!runtime || runtime->failed) return -1;
-    uint64_t context = runtime->allocate(0x400), input = runtime->allocate(28);
-    runtime->write(input, key, 28);
-    uint64_t stack = kStack + 0x1e0000;
-    runtime->writeNumber(stack, kStop);
-    runtime->setReg64(0x20, stack);
-    runtime->setReg64(0x38, context);
-    runtime->setReg64(0x30, input);
-    runtime->prepareThread();
-    if (runtime->failed || runtime->run(runtime->base + kCipherInit, nullptr) != 0) return -1;
-    runtime->cipher = context;
-    return 0;
-}
-
-int clean_cipher_state(clean_runtime *runtime, void *state, size_t size) {
-    if (!runtime) return -1;
-    if (!runtime->cipher) return runtime->fail("cipher is not initialized"), -1;
-    if (size != 0x310) return runtime->fail("cipher context must be 784 bytes"), -1;
-    return runtime->read(runtime->cipher, state, size) ? 0 : -1;
-}
-
-int clean_set_cipher_state(clean_runtime *runtime, const void *state, size_t size) {
-    if (!runtime) return -1;
-    if (!runtime->cipher) {
-        runtime->cipher = runtime->allocate(0x400);
-        if (!runtime->cipher) return -1;
-    }
-    if (size != 0x310) return runtime->fail("cipher context must be 784 bytes"), -1;
-    return runtime->write(runtime->cipher, state, size) ? 0 : -1;
-}
-
-int clean_seek_cipher(clean_runtime *runtime, uint64_t block) {
-    if (!runtime) return -1;
-    if (!runtime->cipher) return runtime->fail("cipher is not initialized"), -1;
-    uint64_t stack = kStack + 0x1e0000;
-    runtime->writeNumber(stack, kStop);
-    runtime->setReg64(0x20, stack);
-    runtime->setReg64(0x38, runtime->cipher);
-    runtime->setReg64(0x30, block << 4);
-    runtime->setReg64(0x10, 0);
-    runtime->setReg64(0x8, 0);
-    runtime->setReg64(0x80, 0);
-    runtime->prepareThread();
-    return runtime->run(runtime->base + 0x251be40, nullptr);
-}
-
-int clean_transform_cipher(clean_runtime *runtime) {
-    if (!runtime || !runtime->cipher) return -1;
-    uint64_t stack = kStack + 0x1e0000;
-    runtime->writeNumber(stack, kStop);
-    runtime->setReg64(0x20, stack);
-    runtime->setReg64(0x38, runtime->cipher + 0xc);
-    runtime->setReg64(0x30, runtime->cipher + 0x2f4);
-    runtime->prepareThread();
-    return runtime->run(runtime->base + 0x251c040, nullptr);
 }
 
 const char *clean_error(const clean_runtime *runtime) { return runtime ? runtime->error.c_str() : "no runtime"; }

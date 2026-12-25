@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,25 @@ import (
 	"sync/atomic"
 	"testing"
 )
+
+func TestVideoEntityURI(t *testing.T) {
+	payload, err := hex.DecodeString("0a88010a2473706f746966793a747261636b3a3743366937356d7a414f794a7a314b336e71674d417212600a1e0a14ab6742d3000053b765b0f6fcce5dc5da04a29575100018801420a00b0a1e0a14ab6742d3000052b765b0f6fcce5dc5da04a29575100218800a20d0050a1e0a14ab6742d3000053b765b0f6fcce5dc5da04a29575100418801420a00b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := videoEntityURI(payload); got != "spotify:track:7C6i75mzAOyJz1K3nqgMAr" {
+		t.Fatalf("entity URI: got %q", got)
+	}
+	if got := videoEntityURI(nil); got != "" {
+		t.Fatalf("empty payload: got %q", got)
+	}
+	if got := videoEntityURI([]byte{0x0a, 0x02, 0x08, 0x01}); got != "" {
+		t.Fatalf("association without URI: got %q", got)
+	}
+	if got := videoEntityURI([]byte{0x12, 0x02, 0x08, 0x01}); got != "" {
+		t.Fatalf("payload without association: got %q", got)
+	}
+}
 
 func TestDownloadProfileResumesSegments(t *testing.T) {
 	var fail atomic.Bool

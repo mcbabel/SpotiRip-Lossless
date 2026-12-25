@@ -2,130 +2,68 @@ package spotifyclean
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/mcbabel/SpotiRip-Lossless/internal/spotifyclean/native"
 )
 
-var sharedRuntime = struct {
-	sync.Mutex
-	runtime *native.Runtime
-	uses    int
-}{}
-
-func acquireRuntime() (*native.Runtime, error) {
-	sharedRuntime.Lock()
-	if sharedRuntime.runtime == nil || sharedRuntime.uses >= 256 {
-		if sharedRuntime.runtime != nil {
-			sharedRuntime.runtime.Close()
-		}
-		runtime, err := native.New()
-		if err != nil {
-			sharedRuntime.runtime = nil
-			sharedRuntime.Unlock()
-			return nil, err
-		}
-		sharedRuntime.runtime = runtime
-		sharedRuntime.uses = 0
-	}
-	sharedRuntime.uses++
-	return sharedRuntime.runtime, nil
-}
-
-func releaseRuntime() {
-	sharedRuntime.Unlock()
-}
-
 type Engine struct {
-	cipher *cipher
+	cipher  *cipher
+	entropy []byte
 }
 
 func New() (*Engine, error) {
-	_, err := acquireRuntime()
-	if err != nil {
+	if err := native.Resources(); err != nil {
 		return nil, err
 	}
-	releaseRuntime()
 	return &Engine{}, nil
 }
 
 func (e *Engine) Derive(response []byte) ([]byte, error) {
-	runtime, err := acquireRuntime()
-	if err != nil {
-		return nil, err
-	}
-	defer releaseRuntime()
-	return runtime.Derive(response)
+	return native.Derive(response, e.entropy)
 }
 
 func (e *Engine) SetEntropy(data []byte) error {
-	runtime, err := acquireRuntime()
-	if err != nil {
-		return err
+	if len(data) == 0 {
+		return fmt.Errorf("empty entropy input")
 	}
-	defer releaseRuntime()
-	return runtime.SetEntropy(data)
+	e.entropy = append([]byte(nil), data...)
+	return nil
 }
 
 func (e *Engine) InitCipher(key []byte) error {
-	runtime, err := acquireRuntime()
+	state, err := deriveCipherState(key)
 	if err != nil {
 		return err
 	}
-	defer releaseRuntime()
-	if err := runtime.InitCipher(key); err != nil {
-		return err
-	}
-	context, err := runtime.CipherState()
+	context := make([]byte, cipherContextSize)
+	copy(context[0xc:0xc+len(state)], state)
+	cipher, err := newCipher(context, e.seek, e.transform)
 	if err != nil {
 		return err
 	}
-	e.cipher, err = newCipher(context, e.seek, e.transform)
-	return err
-}
-
-func (e *Engine) applyContext(state *[744]byte, counter *[16]byte, context []byte) error {
-	updated, err := newCipher(context, nil, nil)
-	if err != nil {
-		return err
-	}
-	*state = updated.state
-	*counter = updated.counter
-	e.cipher.header = updated.header
-	e.cipher.currentBlock = updated.currentBlock
+	blockTransform(&cipher.state, &cipher.counter)
+	e.cipher = cipher
 	return nil
 }
 
 func (e *Engine) seek(state *[744]byte, counter *[16]byte, block uint64) error {
-	runtime, err := acquireRuntime()
+	updated, err := seekCipherState(state[:], block)
 	if err != nil {
 		return err
 	}
-	defer releaseRuntime()
-	if err := runtime.SetCipherState(e.cipher.context()); err != nil {
-		return err
-	}
-	context, err := runtime.SeekCipher(block)
-	if err != nil {
-		return err
-	}
-	return e.applyContext(state, counter, context)
+	copy(state[:], updated)
+	blockTransform(state, counter)
+	return nil
 }
 
 func (e *Engine) transform(state *[744]byte, counter *[16]byte) error {
-	runtime, err := acquireRuntime()
+	updated, err := transformCipherState(state[:])
 	if err != nil {
 		return err
 	}
-	defer releaseRuntime()
-	if err := runtime.SetCipherState(e.cipher.context()); err != nil {
-		return err
-	}
-	context, err := runtime.TransformCipher()
-	if err != nil {
-		return err
-	}
-	return e.applyContext(state, counter, context)
+	copy(state[:], updated)
+	blockTransform(state, counter)
+	return nil
 }
 
 func (e *Engine) Decrypt(offset uint64, data []byte) error {

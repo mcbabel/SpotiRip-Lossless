@@ -17,10 +17,13 @@ import (
 	"strings"
 	"sync"
 
+	librespot "github.com/devgianlu/go-librespot"
+	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
 	"github.com/devgianlu/go-librespot/spclient"
 	widevine "github.com/iyear/gowidevine"
 	widevinepb "github.com/iyear/gowidevine/widevinepb"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type videoEncryptionInfo struct {
@@ -430,11 +433,111 @@ func runTwo(first, second func() error) error {
 	return secondErr
 }
 
-func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Client, track *metadatapb.Track, options cliOptions) error {
-	if len(track.OriginalVideo) == 0 || len(track.OriginalVideo[0].GetGid()) == 0 {
-		return fmt.Errorf("no music video is available for this track")
+func associationURI(payload []byte) string {
+	for len(payload) > 0 {
+		number, wireType, length := protowire.ConsumeTag(payload)
+		if length < 0 {
+			return ""
+		}
+		payload = payload[length:]
+		if number == 1 && wireType == protowire.BytesType {
+			value, length := protowire.ConsumeBytes(payload)
+			if length < 0 {
+				return ""
+			}
+			return string(value)
+		}
+		length = protowire.ConsumeFieldValue(number, wireType, payload)
+		if length < 0 {
+			return ""
+		}
+		payload = payload[length:]
 	}
-	manifestID := hex.EncodeToString(track.OriginalVideo[0].GetGid())
+	return ""
+}
+
+func videoEntityURI(payload []byte) string {
+	for len(payload) > 0 {
+		number, wireType, length := protowire.ConsumeTag(payload)
+		if length < 0 {
+			return ""
+		}
+		payload = payload[length:]
+		if number == 1 && wireType == protowire.BytesType {
+			value, length := protowire.ConsumeBytes(payload)
+			if length < 0 {
+				return ""
+			}
+			if uri := associationURI(value); uri != "" {
+				return uri
+			}
+			continue
+		}
+		length = protowire.ConsumeFieldValue(number, wireType, payload)
+		if length < 0 {
+			return ""
+		}
+		payload = payload[length:]
+	}
+	return ""
+}
+
+func videoAssociations(ctx context.Context, sp *spclient.Spclient, uri string) ([]byte, error) {
+	response, err := sp.ExtendedMetadata(ctx, &extmetadatapb.BatchedEntityRequest{
+		EntityRequest: []*extmetadatapb.EntityRequest{{
+			EntityUri: uri,
+			Query: []*extmetadatapb.ExtensionQuery{{
+				ExtensionKind: extmetadatapb.ExtensionKind_VIDEO_ASSOCIATIONS,
+			}},
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, metadata := range response.GetExtendedMetadata() {
+		for _, data := range metadata.GetExtensionData() {
+			if payload := data.GetExtensionData(); payload != nil && len(payload.GetValue()) > 0 {
+				return payload.GetValue(), nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func resolveVideoManifestID(ctx context.Context, sp *spclient.Spclient, track *metadatapb.Track) (string, error) {
+	if len(track.GetOriginalVideo()) > 0 && len(track.GetOriginalVideo()[0].GetGid()) > 0 {
+		return hex.EncodeToString(track.GetOriginalVideo()[0].GetGid()), nil
+	}
+	if len(track.GetGid()) != 16 {
+		return "", fmt.Errorf("no music video is available for this track")
+	}
+	payload, err := videoAssociations(ctx, sp, librespot.SpotifyIdFromGid(librespot.SpotifyIdTypeTrack, track.GetGid()).Uri())
+	if err != nil {
+		return "", err
+	}
+	uri := videoEntityURI(payload)
+	if uri == "" {
+		return "", fmt.Errorf("no music video is available for this track")
+	}
+	entityID, err := librespot.SpotifyIdFromUri(uri)
+	if err != nil {
+		return "", err
+	}
+	var entity metadatapb.Track
+	if err := sp.ExtendedMetadataSimple(ctx, *entityID, extmetadatapb.ExtensionKind_TRACK_V4, &entity); err != nil {
+		return "", fmt.Errorf("video entity metadata: %w", err)
+	}
+	if len(entity.GetOriginalVideo()) == 0 || len(entity.GetOriginalVideo()[0].GetGid()) == 0 {
+		return "", fmt.Errorf("no music video is available for this track")
+	}
+	return hex.EncodeToString(entity.GetOriginalVideo()[0].GetGid()), nil
+}
+
+func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Client, track *metadatapb.Track, options cliOptions) error {
+	manifestID, err := resolveVideoManifestID(ctx, sp, track)
+	if err != nil {
+		return err
+	}
 	response, err := sp.Request(ctx, http.MethodGet, "/manifests/v9/json/sources/"+manifestID+"/options/supports_drm", nil, http.Header{
 		"Origin":  []string{"https://xpui.app.spotify.com"},
 		"Referer": []string{"https://xpui.app.spotify.com/"},
