@@ -39,6 +39,7 @@ type cliOptions struct {
 	outputDir      string
 	credentialPath string
 	link           string
+	relinked       bool
 	selectFormat   bool
 	video          bool
 	wvdPath        string
@@ -337,6 +338,17 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 	if err != nil {
 		if isRateLimited(err) {
 			options.debug.Printf("rate_limited kind=%s id=%s", kind, id)
+		}
+		if kind == "track" && !options.relinked && errors.Is(err, errAllFormatsRefused) {
+			link, relinkErr := currentTrackLink(ctx, sp, track, mediaID)
+			if relinkErr == nil {
+				fmt.Printf("Spotify refused this track ID; retrying with the current ID %s\n", link)
+				retry := options
+				retry.link = link
+				retry.relinked = true
+				return download(ctx, licenseCtx, retry, sess, client, savedPath)
+			}
+			return fmt.Errorf("%w; %s", err, relinkHint)
 		}
 		return err
 	}

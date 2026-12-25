@@ -12,6 +12,10 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 - Fall back to the streaming license when Spotify refuses or rate limits the download license, so downloads keep working while the download quota is exhausted
 
+### Fixed
+
+- Retry a track that Spotify refuses under a stale ID with the current track ID of the same recording
+
 ## 2026.12.25.1
 
 ### Added
