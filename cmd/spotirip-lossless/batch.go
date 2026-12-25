@@ -25,7 +25,8 @@ type batchResult struct {
 var errNotStarted = errors.New("not started")
 
 type playlistInfo struct {
-	name string
+	name     string
+	imageURL string
 }
 
 func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistInfo, error) {
@@ -121,7 +122,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 		if len(playlist.Pages) == 0 {
 			return nil, nil, fmt.Errorf("playlist contains no track page")
 		}
-		info = &playlistInfo{name: playlist.Metadata["context_description"]}
+		info = &playlistInfo{name: playlist.Metadata["context_description"], imageURL: playlist.Metadata["image_url"]}
 		if info.name == "" {
 			info.name = id
 		}
@@ -230,7 +231,7 @@ func run(ctx context.Context, options cliOptions) error {
 		if len(links) == 0 {
 			fmt.Println("All existing files will be skipped")
 			if playlist != nil {
-				return savePlaylist(options.outputDir, playlist, allLinks, paths)
+				return savePlaylist(ctx, options.outputDir, playlist, allLinks, paths)
 			}
 			return nil
 		}
@@ -248,6 +249,8 @@ func run(ctx context.Context, options cliOptions) error {
 	licenseCtx, cancelLicenses := context.WithCancel(ctx)
 	defer cancelLicenses()
 	var rateLimited atomic.Bool
+	var pacingMu sync.Mutex
+	var started int
 	jobs := make(chan string)
 	results := make(chan batchResult, len(links))
 	var workersWG sync.WaitGroup
@@ -265,6 +268,20 @@ func run(ctx context.Context, options cliOptions) error {
 			}()
 			for link := range jobs {
 				if rateLimited.Load() {
+					results <- batchResult{link: link, err: errNotStarted}
+					continue
+				}
+				pacingMu.Lock()
+				index := started
+				started++
+				pacingErr := waitForPacing(ctx, index)
+				limited := rateLimited.Load()
+				pacingMu.Unlock()
+				if pacingErr != nil {
+					results <- batchResult{link: link, err: pacingErr}
+					continue
+				}
+				if limited {
 					results <- batchResult{link: link, err: errNotStarted}
 					continue
 				}
@@ -326,7 +343,7 @@ func run(ctx context.Context, options cliOptions) error {
 	}
 	fmt.Println()
 	if playlist != nil {
-		if err := savePlaylist(options.outputDir, playlist, allLinks, paths); err != nil {
+		if err := savePlaylist(ctx, options.outputDir, playlist, allLinks, paths); err != nil {
 			failures = append(failures, err.Error())
 		}
 	}

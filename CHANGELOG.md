@@ -4,6 +4,11 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ## Unreleased
 
+### Added
+
+- Save the playlist cover next to the M3U file
+- Pace the start of every track and jitter request retries, so a batch does not trigger rate limits
+
 ### Changed
 
 - Follow Spotify client 1.3.12.2781: the PlayPlay key derivation runs the new client's response handler chain, and the audio cipher uses the new keystream tables and the reduced cipher VMs
