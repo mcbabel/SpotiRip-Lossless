@@ -25,6 +25,8 @@ var errRateLimited = errors.New("Spotify is rate limiting this account")
 
 var errAllFormatsRefused = errors.New("Spotify refused the license for every available format")
 
+var errRequestedFormatRefused = errors.New("the requested format was refused")
+
 func supportedAudioFormat(format metadatapb.AudioFile_Format) bool {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT,
@@ -221,7 +223,7 @@ func refusedAlternativeError(candidates []*audiofilespb.ExtendedAudioFile, start
 		alternatives = append(alternatives, audioDescription(candidates[index]))
 	}
 	if len(alternatives) == 0 {
-		return fmt.Errorf("Spotify refused %s for this track and no other supported format is available", refused)
+		return fmt.Errorf("Spotify refused %s for this track and no other supported format is available (%w)", refused, errRequestedFormatRefused)
 	}
-	return fmt.Errorf("Spotify refused %s for this track; available alternatives: %s", refused, strings.Join(alternatives, ", "))
+	return fmt.Errorf("Spotify refused %s for this track; available alternatives: %s (%w)", refused, strings.Join(alternatives, ", "), errRequestedFormatRefused)
 }

@@ -44,10 +44,6 @@ func sameRecording(source, target *metadatapb.Track) bool {
 	if source == nil || target == nil {
 		return false
 	}
-	name := normalizeTrackName(source.GetName())
-	if name == "" || name != normalizeTrackName(target.GetName()) {
-		return false
-	}
 	targetArtists := trackArtists(target)
 	if len(targetArtists) == 0 {
 		return false
@@ -66,10 +62,21 @@ func sameRecording(source, target *metadatapb.Track) bool {
 		return false
 	}
 	sourceISRC, targetISRC := trackISRC(source), trackISRC(target)
-	if sourceISRC != "" && targetISRC != "" && sourceISRC != targetISRC {
+	if sourceISRC != "" && targetISRC != "" {
+		return sourceISRC == targetISRC
+	}
+	name := normalizeTrackName(source.GetName())
+	if name == "" {
 		return false
 	}
-	return true
+	return name == normalizeTrackName(target.GetName())
+}
+
+func relinkTrigger(err error, allowFallback bool) bool {
+	if errors.Is(err, errAllFormatsRefused) {
+		return true
+	}
+	return !allowFallback && errors.Is(err, errRequestedFormatRefused)
 }
 
 func currentTrackLink(ctx context.Context, sp *spclient.Spclient, source *metadatapb.Track, sourceID librespot.SpotifyId) (string, error) {
