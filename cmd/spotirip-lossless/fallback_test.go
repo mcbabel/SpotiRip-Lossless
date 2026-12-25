@@ -173,3 +173,35 @@ func TestLicenseInteractivity(t *testing.T) {
 		t.Fatalf("interactivity = %v, want INTERACTIVE", got)
 	}
 }
+
+func TestClientTimeZone(t *testing.T) {
+	t.Setenv("TZ", "Europe/Vienna")
+	if got := clientTimeZone(); got != "Europe/Vienna" {
+		t.Fatalf("time zone = %q, want Europe/Vienna", got)
+	}
+	t.Setenv("TZ", "")
+	if got := clientTimeZone(); got == "" {
+		t.Fatal("time zone must not be empty")
+	}
+}
+
+func TestClientLanguage(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"LANG", "de_DE.UTF-8", "de"},
+		{"LANG", "en_US", "en"},
+		{"LANG", "C", "en"},
+		{"LC_ALL", "fr_FR.UTF-8", "fr"},
+	} {
+		t.Setenv("LC_ALL", "")
+		t.Setenv("LC_MESSAGES", "")
+		t.Setenv("LANG", "")
+		t.Setenv(testCase.name, testCase.value)
+		if got := clientLanguage(); got != testCase.want {
+			t.Fatalf("%s=%s: language = %q, want %q", testCase.name, testCase.value, got, testCase.want)
+		}
+	}
+}

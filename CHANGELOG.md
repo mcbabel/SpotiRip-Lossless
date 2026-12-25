@@ -11,6 +11,7 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 ### Changed
 
 - Fall back to the streaming license as soon as the download license fails, without waiting for the rate-limit retry window, so downloads keep working while the download quota is exhausted
+- Send the client identification of the Spotify desktop client with PlayPlay requests: client id, user agent, and the time zone and language of the local system
 
 ### Fixed
 

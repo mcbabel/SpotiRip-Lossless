@@ -81,6 +81,10 @@ type Spclient struct {
 	appVersion  string
 	deviceId    string
 
+	playPlayClientID string
+	playPlayTimeZone string
+	playPlayLanguage string
+
 	accessToken librespot.GetLogin5TokenFunc
 }
 
@@ -745,6 +749,14 @@ func (c *Spclient) PlayPlayRequestOnce(ctx context.Context, fileId []byte, reqPr
 	return c.playPlayRequest(ctx, fileId, reqProto, true)
 }
 
+// SetPlayPlayClientHeaders sets the client identification sent with PlayPlay
+// requests: the client id, the time zone and the accepted language.
+func (c *Spclient) SetPlayPlayClientHeaders(clientID, timeZone, language string) {
+	c.playPlayClientID = clientID
+	c.playPlayTimeZone = timeZone
+	c.playPlayLanguage = language
+}
+
 func (c *Spclient) playPlayRequest(ctx context.Context, fileId []byte, reqProto *streamingpb.PlayPlayLicenseRequest, once bool) (*streamingpb.PlayPlayLicenseResponse, error) {
 	// Spotify's PlayPlay rate limit is account-wide, including separate sessions.
 	playPlayLicenseMu.Lock()
@@ -761,7 +773,20 @@ func (c *Spclient) playPlayRequest(ctx context.Context, fileId []byte, reqProto 
 		appVersion = "130800620"
 	}
 	header.Set("Spotify-App-Version", appVersion)
-	header.Set("User-Agent", fmt.Sprintf("Spotify/%s Linux/0 (PC desktop)", appVersion))
+	header.Set("User-Agent", fmt.Sprintf("Spotify/%s Linux/Unknown", appVersion))
+	if c.playPlayClientID != "" {
+		header.Set("X-Client-Id", c.playPlayClientID)
+	}
+	if c.playPlayTimeZone != "" {
+		header.Set("Time-Zone", c.playPlayTimeZone)
+	}
+	if c.playPlayLanguage != "" {
+		header.Set("Accept-Language", c.playPlayLanguage)
+	}
+	header.Set("Sec-Fetch-Site", "same-origin")
+	header.Set("Sec-Fetch-Mode", "no-cors")
+	header.Set("Sec-Fetch-Dest", "empty")
+	header.Set("Priority", "u=4, i")
 	header.Set("Content-Type", "application/x-www-form-urlencoded")
 	header.Set("Origin", c.baseUrl.Scheme+"://"+c.baseUrl.Host)
 	var resp *http.Response

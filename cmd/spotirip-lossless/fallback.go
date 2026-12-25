@@ -125,6 +125,44 @@ var acquireLicense licenseFunc = playPlayLicense
 
 var streamingLicense atomic.Bool
 
+const playPlayClientID = "65b708073fc0480ea92a077233ca87bd"
+
+func clientTimeZone() string {
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return tz
+	}
+	if data, err := os.ReadFile("/etc/timezone"); err == nil {
+		if tz := strings.TrimSpace(string(data)); tz != "" {
+			return tz
+		}
+	}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if index := strings.Index(target, "zoneinfo/"); index >= 0 {
+			return target[index+len("zoneinfo/"):]
+		}
+	}
+	return "UTC"
+}
+
+func clientLanguage() string {
+	for _, name := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		value := strings.TrimSpace(os.Getenv(name))
+		if value == "" || value == "C" || value == "POSIX" {
+			continue
+		}
+		if index := strings.IndexAny(value, "._"); index >= 0 {
+			value = value[:index]
+		}
+		if index := strings.Index(value, "_"); index >= 0 {
+			value = value[:index]
+		}
+		if value != "" {
+			return strings.ToLower(value)
+		}
+	}
+	return "en"
+}
+
 func licenseInteractivity() streamingpb.Interactivity {
 	if streamingLicense.Load() {
 		return streamingpb.Interactivity_INTERACTIVE
@@ -159,6 +197,7 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 		return nil, fmt.Errorf("client metadata: %w", err)
 	}
 	sp.SetAppVersion(metadata.AppVersion)
+	sp.SetPlayPlayClientHeaders(playPlayClientID, clientTimeZone(), clientLanguage())
 	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
 	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD {
 		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
