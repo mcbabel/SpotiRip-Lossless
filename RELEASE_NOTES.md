@@ -1,28 +1,29 @@
-# SpotiRip Lossless 2026.12.9.1
+# SpotiRip Lossless 2026.12.25.1
 
-December 9, 2026
+December 25, 2026
 
 SpotiRip Lossless is a command-line downloader for Spotify tracks, podcast episodes, and music videos on Linux and Windows, using your own Spotify Premium account.
 
 ## New
 
-- AAC 24 downloads for tracks and podcast episodes with `--audio-quality aac`. Spotify delivers this format in its own SpAC container; the downloader splits it into HE-AAC v2 frames and writes an MP4 file. No WVD file is required.
-- Automatic fallback in `best` mode: when Spotify refuses the license for a file, the downloader moves on to the next best offer and reports the change, for example `Spotify refused FLAC 24-bit (lossless) for this track; using Ogg Vorbis instead.`
-- Bounded rate-limit handling: HTTP 429 responses are retried for about five minutes per request. If the limit persists, the batch stops and reports how many downloads were not started. Completed files are kept.
+- Playlist downloads also save the playlist cover next to the M3U file.
+- Track starts in a batch are paced: the first track starts immediately, every following track starts after a randomized pause of 10 to 20 seconds, and every eighth track after a longer pause of 40 to 140 seconds. Request retries use jittered waits as well.
 
 ## Changed
 
-- An explicit `--audio-quality` choice or `--select` is never changed silently. When Spotify refuses the chosen file, the error names the available alternatives.
-- The self-test verifies Ogg Vorbis when Spotify refuses FLAC for the account and reports the verified format.
-- Format selection offers only formats the downloader can decrypt and package: FLAC, Ogg Vorbis, and AAC 24.
+- The downloader follows Spotify client 1.3.12.2781. The PlayPlay key derivation runs the new client's response handler chain, and the audio cipher uses the new keystream tables and the reduced cipher VMs.
+- Client metadata now reports version 1.3.12.2781, app version 131202781, and the matching PlayPlay token. Accounts that received HTTP 403 for the lossless offer with the previous client identity should retry with this release.
+
+## Fixed
+
+- Music videos are resolved through the video associations extension, because Spotify no longer fills the video reference on the audio track. The previous field is still used as a fallback.
 
 ## Verification
 
-- Unit, race, and reference tests, `go vet`, and both release builds
-- Real downloads with full decoding on Linux and under Wine: FLAC, OGG, AAC 24, a 12-track album as AAC, a podcast episode, and a Widevine video
-- AAC duration matches the FLAC version of the same track
+- Unit and reference tests, and both release builds, on Linux and Windows
+- Real downloads with full decoding and `--verify`: three tracks as FLAC 24-bit, Ogg Vorbis 320, AAC 24, and a Widevine music video
 
-The fallback and rate-limit paths are covered by simulated responses; a real refusal or rate limit could not be reproduced on the test account. Confirmation from affected accounts is still required.
+The reported HTTP 403 refusals could not be reproduced on the test account, which never received them. Confirmation from affected accounts is still required.
 
 ## Requirements
 
@@ -40,7 +41,7 @@ Repeat a failing command with `--debug-log spotirip-debug.log`. Review the sanit
 
 - Spotify can refuse the lossless offer for an account or rate limit it for hours. The downloader reports this and falls back or stops, but it cannot remove a server-side limit.
 - AAC 48, xHE-AAC, and MP4 podcast variants are not supported.
-- Engine resources currently target Spotify 1.3.8.620 on Linux x86-64.
+- Engine resources currently target Spotify 1.3.12.2781 on Linux x86-64.
 - Video downloads require a user-supplied Widevine L3 WVD device file.
 
 ## License
