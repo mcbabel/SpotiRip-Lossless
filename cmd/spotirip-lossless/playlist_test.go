@@ -1,10 +1,79 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
 )
+
+func TestVideoPlaylistKeepsRepeatedEntries(t *testing.T) {
+	dir := t.TempDir()
+	episode := "https://open.spotify.com/episode/" + testEpisodeID
+	track := "https://open.spotify.com/track/2GxrNKugF82CnoRFbQfzPf"
+	queue, order := planLinks([]string{episode, track, "spotify:local:unknown",
+		"spotify:track:0000000000000000000001", "spotify:episode:" + testEpisodeID}, 2)
+	if !slices.Equal(queue, []string{episode, track}) || !slices.Equal(order, []string{episode, track, episode}) {
+		t.Fatalf("queue = %v, playlist order = %v", queue, order)
+	}
+	opts := cliOptions{outputDir: dir, outputTemplate: "{title}.{ext}", video: true, videoOnly: true, onDuplicate: "skip"}
+	index := map[string]mediaPaths{track: {audio: filepath.Join(dir, "Song.flac"), video: filepath.Join(dir, "Song.mp4")}}
+	jobs, paths := planDownloads(queue, opts, index)
+	if len(jobs) != 1 || jobs[0].link != episode {
+		t.Fatalf("expected one new episode, got %+v", jobs)
+	}
+	meta := &metadatapb.Track{Name: ptr("Episode")}
+	path, err := saveVideoOutput(jobs[0], meta, func(path string) error {
+		return os.WriteFile(path, nil, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := mediaPaths{video: path}
+	paths[episode] = saved.playlistPath(opts.videoOnly)
+	target, written, err := writeM3U(dir, "Videos", order, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "#EXTM3U\n#PLAYLIST:Videos\n./Episode.mp4\n./Song.mp4\n./Episode.mp4\n"
+	if written != 3 || string(data) != want {
+		t.Fatalf("wrote %d entries: %q, want %q", written, data, want)
+	}
+}
+
+func TestVideoOutputPaths(t *testing.T) {
+	dir := t.TempDir()
+	opts := cliOptions{outputDir: dir, outputTemplate: "{title}.{ext}", onDuplicate: "skip"}
+	meta := &metadatapb.Track{Name: ptr("Movie")}
+	existing := filepath.Join(dir, "Movie.mp4")
+	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := downloadVideo(t.Context(), nil, nil, meta, nil, opts)
+	if !errors.Is(err, errDuplicate) || path != existing {
+		t.Fatalf("skip returned %q, %v", path, err)
+	}
+	opts.onDuplicate = "new"
+	path, err = saveVideoOutput(opts, meta, func(path string) error {
+		return os.WriteFile(path, nil, 0o600)
+	})
+	if err != nil || path != filepath.Join(dir, "Movie (1).mp4") {
+		t.Fatalf("new returned %q, %v", path, err)
+	}
+	opts.onDuplicate = "replace"
+	failed := errors.New("write failed")
+	path, err = saveVideoOutput(opts, meta, func(string) error { return failed })
+	if !errors.Is(err, failed) || path != "" {
+		t.Fatalf("failed video returned %q, %v", path, err)
+	}
+}
 
 func TestWriteM3U(t *testing.T) {
 	dir := t.TempDir()

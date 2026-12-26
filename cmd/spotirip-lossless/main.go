@@ -258,7 +258,7 @@ func safeNameForOS(value, goos string) string {
 	return value
 }
 
-func download(ctx context.Context, licenseCtx context.Context, options cliOptions, sess *session.Session, client *http.Client, savedPath *string) error {
+func download(ctx context.Context, licenseCtx context.Context, options cliOptions, sess *session.Session, client *http.Client, saved *mediaPaths) error {
 	kind, id := splitSpotifyLink(options.link)
 	options.debug.Printf("download_start kind=%s id=%s audio_quality=%s video=%t video_only=%t", kind, id, options.audioQuality, options.video, options.videoOnly)
 	sp := sess.Spclient()
@@ -267,6 +267,11 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 	var mediaID librespot.SpotifyId
 	var audioFiles []*audiofilespb.ExtendedAudioFile
 	var episode *metadatapb.Episode
+	saveVideo := func() error {
+		path, err := downloadVideo(ctx, sp, client, track, episode, options)
+		saved.video = path
+		return err
+	}
 	if kind == "episode" {
 		episodeID, err := librespot.SpotifyIdFromBase62(librespot.SpotifyIdTypeEpisode, id)
 		if err != nil {
@@ -281,11 +286,7 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 		options.link = canonicalTrack(mediaID.Uri())
 		track = episodeTrack(episode)
 		if options.videoOnly {
-			manifestID, err := episodeVideoManifestID(episode)
-			if err != nil {
-				return err
-			}
-			return downloadVideoManifest(ctx, sp, client, manifestID, track, options)
+			return saveVideo()
 		}
 		for _, file := range supportedEpisodeAudio(episode.Audio) {
 			audioFiles = append(audioFiles, &audiofilespb.ExtendedAudioFile{File: file})
@@ -308,7 +309,7 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 			fmt.Printf("Warning: %v\n", err)
 		}
 		if options.videoOnly {
-			return downloadVideo(ctx, sp, client, track, options)
+			return saveVideo()
 		}
 		var audioFilesResponse audiofilespb.AudioFilesExtensionResponse
 		if err := sp.ExtendedMetadataSimple(ctx, mediaID, extmetadatapb.ExtensionKind_AUDIO_FILES, &audioFilesResponse); err != nil {
@@ -346,7 +347,7 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 				retry := options
 				retry.link = link
 				retry.relinked = true
-				return download(ctx, licenseCtx, retry, sess, client, savedPath)
+				return download(ctx, licenseCtx, retry, sess, client, saved)
 			}
 			return fmt.Errorf("%w; %s", err, relinkHint)
 		}
@@ -385,11 +386,13 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 	if err != nil {
 		return err
 	}
-	renderedPath := outputPath
 	outputPath, err = prepareOutputPath(outputPath, options.onDuplicate)
 	if err != nil {
-		if errors.Is(err, errDuplicate) && savedPath != nil {
-			*savedPath = renderedPath
+		if errors.Is(err, errDuplicate) {
+			saved.audio = outputPath
+			if options.video {
+				return saveVideo()
+			}
 		}
 		return err
 	}
@@ -518,9 +521,7 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 				return err
 			}
 			fmt.Printf("Audio completed: %s\n", outputPath)
-			if savedPath != nil {
-				*savedPath = outputPath
-			}
+			saved.audio = outputPath
 			if err := embedMetadata(ctx, client, track, options.link, outputPath, outputDir); err != nil {
 				fmt.Printf("Warning: could not embed metadata/cover: %v\n", err)
 			}
@@ -541,17 +542,8 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 				fmt.Printf("Validated: %s\n", outputPath)
 			}
 			if options.video {
-				var videoErr error
-				if episode != nil {
-					var manifestID string
-					if manifestID, videoErr = episodeVideoManifestID(episode); videoErr == nil {
-						videoErr = downloadVideoManifest(ctx, sp, client, manifestID, track, options)
-					}
-				} else {
-					videoErr = downloadVideo(ctx, sp, client, track, options)
-				}
-				if videoErr != nil {
-					return fmt.Errorf("video download: %w", videoErr)
+				if err := saveVideo(); err != nil {
+					return fmt.Errorf("video download: %w", err)
 				}
 			}
 			return nil

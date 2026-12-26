@@ -9,7 +9,7 @@ Protocol and cipher resources are embedded in the executable. The application do
 ## Features
 
 - FLAC lossless downloads, plus the best available OGG Vorbis or AAC alternative when FLAC is unavailable
-- Podcast episode downloads in supported OGG Vorbis formats with show metadata, episode numbers, dates, and cover art
+- Podcast episode downloads in OGG Vorbis and AAC 24 with show metadata, episode numbers, dates, and cover art
 - Optional MP4 music video downloads with H.264 video and AAC audio
 - Audio-only, audio-plus-video, and video-only modes
 - Albums, artists, playlists, and text files containing Spotify links
@@ -129,7 +129,9 @@ This produces the best audio-only file and an MP4 file.
 ./spotirip-lossless links.txt
 ```
 
-A playlist link also writes `<output>/<Playlist> by <owner>.m3u8`, which lists the downloaded files (including skipped existing ones) in playlist order using relative paths.
+A playlist link also writes `<output>/<Playlist> by <owner>.m3u8`. The file uses relative paths and preserves the original order, including repeated entries. Each distinct track or episode is queued once. `--limit` counts distinct items, and the playlist keeps every occurrence of the selected items.
+
+The playlist lists audio files by default and with `--video`. With `--video-only` it lists MP4 videos. The default `--on-duplicate skip` checks audio and video separately, so a combined request processes only the missing file. Existing files are included in the playlist.
 
 A link list contains one link per line. Empty lines and lines beginning with `#` are ignored. Duplicate tracks and episodes are removed after resolution.
 

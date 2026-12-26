@@ -555,15 +555,23 @@ func resolveVideoManifestID(ctx context.Context, sp *spclient.Spclient, track *m
 	return hex.EncodeToString(entity.GetOriginalVideo()[0].GetGid()), nil
 }
 
-func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Client, track *metadatapb.Track, options cliOptions) error {
-	manifestID, err := resolveVideoManifestID(ctx, sp, track)
-	if err != nil {
-		return err
-	}
-	return downloadVideoManifest(ctx, sp, client, manifestID, track, options)
+func downloadVideo(ctx context.Context, sp *spclient.Spclient, client *http.Client, track *metadatapb.Track, episode *metadatapb.Episode, options cliOptions) (string, error) {
+	return saveVideoOutput(options, track, func(outputPath string) error {
+		var manifestID string
+		var err error
+		if episode != nil {
+			manifestID, err = episodeVideoManifestID(episode)
+		} else {
+			manifestID, err = resolveVideoManifestID(ctx, sp, track)
+		}
+		if err != nil {
+			return err
+		}
+		return downloadVideoManifest(ctx, sp, client, manifestID, track, options, outputPath)
+	})
 }
 
-func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *http.Client, manifestID string, track *metadatapb.Track, options cliOptions) error {
+func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *http.Client, manifestID string, track *metadatapb.Track, options cliOptions, outputPath string) error {
 	response, err := sp.Request(ctx, http.MethodGet, "/manifests/v9/json/sources/"+manifestID+"/options/supports_drm", nil, http.Header{
 		"Origin":  []string{"https://xpui.app.spotify.com"},
 		"Referer": []string{"https://xpui.app.spotify.com/"},
@@ -590,14 +598,6 @@ func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *h
 	}
 	fmt.Printf("Video: %dx%d, %.1f Mbit/s; AAC: %.0f kbit/s\n", video.VideoWidth, video.VideoHeight, float64(video.MaxBitrate)/1e6, float64(audio.MaxBitrate)/1000)
 	keys, err := acquireVideoKeys(ctx, sp, &manifest, options.wvdPath)
-	if err != nil {
-		return err
-	}
-	outputPath, err := renderOutputPath(options, track, ".mp4")
-	if err != nil {
-		return err
-	}
-	outputPath, err = prepareOutputPath(outputPath, options.onDuplicate)
 	if err != nil {
 		return err
 	}

@@ -49,7 +49,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 			}
 			links = append(links, resolved...)
 		}
-		return uniqueTrackLinks(links), nil, nil
+		return links, nil, nil
 	}
 	kind, id := splitSpotifyLink(options.link)
 	if kind == "track" || kind == "episode" {
@@ -143,7 +143,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 			}
 		}
 	}
-	return uniqueTrackLinks(links), info, nil
+	return links, info, nil
 }
 
 func splitSpotifyLink(link string) (string, string) {
@@ -176,18 +176,24 @@ func trackLink(track *metadatapb.Track) string {
 	return ""
 }
 
-func uniqueTrackLinks(links []string) []string {
+// The limit applies to distinct jobs. Keep every occurrence of those jobs for M3U8.
+func planLinks(links []string, limit int) (queue, order []string) {
 	seen := make(map[string]bool)
-	var result []string
 	for _, link := range links {
 		canonical := canonicalTrack(link)
-		if canonical == "" || seen[canonical] {
+		if canonical == "" {
 			continue
 		}
-		seen[canonical] = true
-		result = append(result, canonical)
+		if !seen[canonical] {
+			if limit > 0 && len(queue) >= limit {
+				continue
+			}
+			seen[canonical] = true
+			queue = append(queue, canonical)
+		}
+		order = append(order, canonical)
 	}
-	return result
+	return queue, order
 }
 
 func run(ctx context.Context, options cliOptions) error {
@@ -209,32 +215,24 @@ func run(ctx context.Context, options cliOptions) error {
 	if err != nil {
 		return err
 	}
-	if options.limit > 0 && len(links) > options.limit {
-		links = links[:options.limit]
-	}
-	if len(links) == 0 {
+	queue, order := planLinks(links, options.limit)
+	if len(queue) == 0 {
 		return fmt.Errorf("no tracks found to download")
 	}
-	allLinks := links
-	paths := make(map[string]string)
+	var index map[string]mediaPaths
 	if options.onDuplicate == "skip" {
-		index, err := buildDuplicateIndex(options.outputDir)
+		index, err = buildDuplicateIndex(options.outputDir)
 		if err != nil {
 			return err
 		}
-		for _, link := range links {
-			if path, ok := index[link]; ok {
-				paths[link] = path
-			}
+	}
+	pending, paths := planDownloads(queue, options, index)
+	if len(pending) == 0 {
+		fmt.Println("All existing files will be skipped")
+		if playlist != nil {
+			return savePlaylist(ctx, options.outputDir, playlist, order, paths)
 		}
-		links = filterDuplicateLinks(links, index)
-		if len(links) == 0 {
-			fmt.Println("All existing files will be skipped")
-			if playlist != nil {
-				return savePlaylist(ctx, options.outputDir, playlist, allLinks, paths)
-			}
-			return nil
-		}
+		return nil
 	}
 	workers := options.concurrent
 	if workers == 0 {
@@ -251,8 +249,8 @@ func run(ctx context.Context, options cliOptions) error {
 	var rateLimited atomic.Bool
 	var pacingMu sync.Mutex
 	var started int
-	jobs := make(chan string)
-	results := make(chan batchResult, len(links))
+	jobs := make(chan cliOptions)
+	results := make(chan batchResult, len(pending))
 	var workersWG sync.WaitGroup
 	workersWG.Add(workers)
 	for i := 0; i < workers; i++ {
@@ -266,7 +264,8 @@ func run(ctx context.Context, options cliOptions) error {
 					sess.Close()
 				}
 			}()
-			for link := range jobs {
+			for jobOptions := range jobs {
+				link := jobOptions.link
 				if rateLimited.Load() {
 					results <- batchResult{link: link, err: errNotStarted}
 					continue
@@ -285,8 +284,6 @@ func run(ctx context.Context, options cliOptions) error {
 					results <- batchResult{link: link, err: errNotStarted}
 					continue
 				}
-				jobOptions := options
-				jobOptions.link = link
 				if sess == nil && sessionErr == nil {
 					sess, client, sessionErr = openSession(ctx, options)
 				}
@@ -294,8 +291,8 @@ func run(ctx context.Context, options cliOptions) error {
 					results <- batchResult{link: link, err: sessionErr}
 					continue
 				}
-				var path string
-				err := download(ctx, licenseCtx, jobOptions, sess, client, &path)
+				var saved mediaPaths
+				err := download(ctx, licenseCtx, jobOptions, sess, client, &saved)
 				if err != nil {
 					if errors.Is(err, errRateLimited) {
 						rateLimited.Store(true)
@@ -304,16 +301,17 @@ func run(ctx context.Context, options cliOptions) error {
 						err = errNotStarted
 					}
 				}
-				results <- batchResult{link: link, path: path, err: err}
+				// A combined request may have needed only the video. Keep its existing audio entry.
+				results <- batchResult{link: link, path: saved.playlistPath(options.videoOnly), err: err}
 			}
 		}()
 	}
 	go func() {
-		for _, link := range links {
+		for _, job := range pending {
 			if rateLimited.Load() {
 				break
 			}
-			jobs <- link
+			jobs <- job
 		}
 		close(jobs)
 	}()
@@ -336,14 +334,14 @@ func run(ctx context.Context, options cliOptions) error {
 		}
 		failures = append(failures, fmt.Sprintf("%s: %v", result.link, result.err))
 	}
-	notStarted += len(links) - received
+	notStarted += len(pending) - received
 	fmt.Printf("Downloads completed: %d succeeded, %d failed", succeeded, len(failures))
 	if notStarted > 0 {
 		fmt.Printf(", %d not started", notStarted)
 	}
 	fmt.Println()
 	if playlist != nil {
-		if err := savePlaylist(ctx, options.outputDir, playlist, allLinks, paths); err != nil {
+		if err := savePlaylist(ctx, options.outputDir, playlist, order, paths); err != nil {
 			failures = append(failures, err.Error())
 		}
 	}

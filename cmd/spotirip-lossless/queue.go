@@ -30,48 +30,56 @@ func canonicalTrack(link string) string {
 	return "https://open.spotify.com/" + kind + "/" + mediaID.Base62()
 }
 
-func findSpotifyURL(value any) string {
-	switch current := value.(type) {
-	case map[string]any:
-		for key, nested := range current {
-			if strings.EqualFold(key, "SPOTIFY_URL") {
-				if text, ok := nested.(string); ok {
-					return text
-				}
-			}
-			if result := findSpotifyURL(nested); result != "" {
-				return result
-			}
-		}
-	case []any:
-		for _, nested := range current {
-			if result := findSpotifyURL(nested); result != "" {
-				return result
-			}
-		}
-	}
-	return ""
+type mediaPaths struct {
+	audio string
+	video string
 }
 
-func probeSpotifyURL(path string) string {
-	ffmpeg, err := exec.LookPath("ffprobe")
-	if err != nil {
-		return ""
+func (p mediaPaths) playlistPath(videoOnly bool) string {
+	if videoOnly {
+		return p.video
 	}
-	command := exec.Command(ffmpeg, "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json", path)
+	return p.audio
+}
+
+func probeMedia(path string) (link string, video bool) {
+	command := exec.Command("ffprobe", "-v", "error", "-show_entries",
+		"format_tags:stream_tags:stream=codec_type:stream_disposition=attached_pic", "-of", "json", path)
 	output, err := command.Output()
 	if err != nil {
-		return ""
+		return "", false
 	}
-	var value any
-	if err := json.Unmarshal(output, &value); err != nil {
-		return ""
+	type tags struct {
+		SpotifyURL string `json:"SPOTIFY_URL"`
 	}
-	return findSpotifyURL(value)
+	var info struct {
+		Format  struct{ Tags tags }
+		Streams []struct {
+			Tags        tags
+			CodecType   string `json:"codec_type"`
+			Disposition struct {
+				AttachedPic int `json:"attached_pic"`
+			}
+		}
+	}
+	if err := json.Unmarshal(output, &info); err != nil {
+		return "", false
+	}
+	link = info.Format.Tags.SpotifyURL
+	for _, stream := range info.Streams {
+		if link == "" {
+			link = stream.Tags.SpotifyURL
+		}
+		// Embedded cover art is also reported as a video stream.
+		if stream.CodecType == "video" && stream.Disposition.AttachedPic == 0 {
+			video = true
+		}
+	}
+	return canonicalTrack(link), video
 }
 
-func buildDuplicateIndex(outputDir string) (map[string]string, error) {
-	index := make(map[string]string)
+func buildDuplicateIndex(outputDir string) (map[string]mediaPaths, error) {
+	index := make(map[string]mediaPaths)
 	if _, err := os.Stat(outputDir); os.IsNotExist(err) {
 		return index, nil
 	}
@@ -87,26 +95,39 @@ func buildDuplicateIndex(outputDir string) (map[string]string, error) {
 		default:
 			return nil
 		}
-		if url := probeSpotifyURL(path); url != "" {
-			if canonical := canonicalTrack(url); canonical != "" {
-				index[canonical] = path
+		if link, video := probeMedia(path); link != "" {
+			paths := index[link]
+			if video {
+				paths.video = path
+			} else {
+				paths.audio = path
 			}
+			index[link] = paths
 		}
 		return nil
 	})
 }
 
-func filterDuplicateLinks(links []string, index map[string]string) []string {
-	if len(index) == 0 {
-		return links
-	}
-	filtered := make([]string, 0, len(links))
+func planDownloads(links []string, options cliOptions, index map[string]mediaPaths) ([]cliOptions, map[string]string) {
+	pending := make([]cliOptions, 0, len(links))
+	paths := make(map[string]string)
 	for _, link := range links {
-		if _, ok := index[link]; !ok {
-			filtered = append(filtered, link)
+		existing := index[link]
+		if path := existing.playlistPath(options.videoOnly); path != "" {
+			paths[link] = path
 		}
+		needAudio := !options.videoOnly && existing.audio == ""
+		needVideo := (options.video || options.videoOnly) && existing.video == ""
+		if !needAudio && !needVideo {
+			continue
+		}
+		job := options
+		job.link = link
+		job.video = needVideo
+		job.videoOnly = !needAudio
+		pending = append(pending, job)
 	}
-	return filtered
+	return pending, paths
 }
 
 func uniqueOutputPath(path string, mode string) (string, error) {

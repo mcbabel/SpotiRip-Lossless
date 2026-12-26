@@ -27,9 +27,12 @@ func TestEpisodeLinks(t *testing.T) {
 		t.Fatalf("canonical episode = %q, want %q", got, want)
 	}
 	track := "https://open.spotify.com/track/2GxrNKugF82CnoRFbQfzPf"
-	got := uniqueTrackLinks([]string{want, "spotify:episode:" + testEpisodeID, track})
+	got, order := planLinks([]string{want, "spotify:episode:" + testEpisodeID, track}, 0)
 	if !slices.Equal(got, []string{want, track}) {
 		t.Fatalf("mixed links = %v", got)
+	}
+	if !slices.Equal(order, []string{want, want, track}) {
+		t.Fatalf("mixed playlist order = %v", order)
 	}
 }
 

@@ -43,8 +43,24 @@ func renderOutputPath(options cliOptions, track *metadatapb.Track, extension str
 func prepareOutputPath(path string, mode string) (string, error) {
 	if mode == "skip" {
 		if _, err := os.Stat(path); err == nil {
-			return "", errDuplicate
+			return path, errDuplicate
 		}
 	}
 	return uniqueOutputPath(path, mode)
+}
+
+// Keep the actual output path for both skipped and newly written videos.
+func saveVideoOutput(options cliOptions, track *metadatapb.Track, write func(string) error) (string, error) {
+	path, err := renderOutputPath(options, track, ".mp4")
+	if err != nil {
+		return "", err
+	}
+	path, err = prepareOutputPath(path, options.onDuplicate)
+	if err != nil {
+		return path, err
+	}
+	if err := write(path); err != nil {
+		return "", err
+	}
+	return path, nil
 }

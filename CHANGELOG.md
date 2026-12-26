@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Fixed
+
+- Check audio and video duplicates separately, including when only one output of a combined request exists
+- Include new and skipped MP4 files in video-only playlists and keep audio paths in combined mode
+- Preserve repeated playlist entries while queuing each distinct item once
+- Document AAC 24 support for podcast episodes
+
 ## 2026.12.26.1
 
 ### Added
