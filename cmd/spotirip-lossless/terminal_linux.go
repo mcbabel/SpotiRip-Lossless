@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"golang.org/x/term"
 )
@@ -22,10 +25,48 @@ func openDesktopTerminal(exe string) (bool, error) {
 	return true, launchTerminal(exe, os.Getenv("TERMINAL"))
 }
 
+// On desktops without xdg-terminal-exec, the user's preferred terminal
+// can differ from the system-wide x-terminal-emulator alternative.
+func desktopTerminal() string {
+	desktop := os.Getenv("XDG_CURRENT_DESKTOP")
+	if desktop == "" {
+		desktop = os.Getenv("XDG_SESSION_DESKTOP")
+	}
+	for _, name := range strings.Split(strings.ToLower(desktop), ":") {
+		switch name {
+		case "xfce", "xfce4":
+			return "exo-open"
+		case "kde", "plasma":
+			for _, tool := range []string{"kreadconfig6", "kreadconfig5"} {
+				if terminal := terminalSetting(tool, "--file", "kdeglobals", "--group", "General", "--key", "TerminalApplication"); terminal != "" {
+					return terminal
+				}
+			}
+		case "x-cinnamon", "cinnamon":
+			return terminalSetting("gsettings", "get", "org.cinnamon.desktop.default-applications.terminal", "exec")
+		case "mate":
+			return terminalSetting("gsettings", "get", "org.mate.applications-terminal", "exec")
+		}
+	}
+	return ""
+}
+
+func terminalSetting(tool string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	value, err := exec.CommandContext(ctx, tool, args...).Output()
+	if err != nil {
+		return ""
+	}
+	// GSettings quotes strings. Treat the result as one executable name,
+	// never as a shell command.
+	return strings.Trim(strings.TrimSpace(string(value)), "'")
+}
+
 func launchTerminal(exe, preferred string) error {
 	// Use the desktop's default first. Pass the binary and --tui as separate
 	// arguments, even for paths with spaces. --tui cannot spawn another terminal.
-	names := []string{"xdg-terminal-exec", preferred, "x-terminal-emulator", "gnome-terminal", "kgx", "konsole", "xfce4-terminal", "mate-terminal", "kitty", "alacritty", "foot", "xterm"}
+	names := []string{"xdg-terminal-exec", preferred, desktopTerminal(), "x-terminal-emulator", "gnome-terminal", "kgx", "ptyxis", "konsole", "xfce4-terminal", "mate-terminal", "kitty", "alacritty", "foot", "xterm"}
 	var last error
 	for _, name := range names {
 		if name == "" {
@@ -37,9 +78,13 @@ func launchTerminal(exe, preferred string) error {
 		}
 		args := []string{exe, "--tui"}
 		switch filepath.Base(name) {
-		case "xdg-terminal-exec", "kitty", "foot":
-		case "gnome-terminal", "kgx":
+		case "xdg-terminal-exec", "kitty", "foot", "footclient":
+		case "exo-open":
+			args = append([]string{"--launch", "TerminalEmulator"}, args...)
+		case "gnome-terminal", "kgx", "ptyxis":
 			args = append([]string{"--"}, args...)
+		case "wezterm":
+			args = append([]string{"start", "--"}, args...)
 		case "xfce4-terminal", "mate-terminal":
 			args = append([]string{"-x"}, args...)
 		default:

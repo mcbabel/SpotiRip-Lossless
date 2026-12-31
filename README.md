@@ -12,6 +12,8 @@ Save Spotify tracks, playlists, podcast episodes and videos on **Linux or Window
 
 Download the archive for your system, verify its `.sha256` file on [GitHub Releases](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest) and extract it to a writable folder.
 
+Run SpotiRip without arguments to use the current terminal. Double-click the executable to open the same interface in your desktop’s default terminal.
+
 | Platform | Start the app |
 | --- | --- |
 | Linux | Extract `spotirip-lossless-linux-amd64.tar.gz` and run `./spotirip-lossless`. If your file manager blocks double-clicks, run `bash install-desktop.sh` once for an application menu entry. |
