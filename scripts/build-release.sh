@@ -11,16 +11,30 @@ if [[ $host_os == windows ]]; then
 fi
 target_os=$(go env GOOS)
 target_arch=$(go env GOARCH)
-if [[ $target_os != linux && $target_os != windows ]] || [[ $target_arch != amd64 ]]; then
-    printf 'The release build requires Linux or Windows on x86-64.\n' >&2
-    exit 1
-fi
+case "$target_os-$target_arch" in
+    linux-amd64|windows-amd64|darwin-amd64|darwin-arm64) ;;
+    *)
+        printf 'The release build requires Linux or Windows on x86-64, or macOS on x86-64/arm64.\n' >&2
+        exit 1
+        ;;
+esac
 if [[ $(go env CGO_ENABLED) != 1 ]]; then
     printf 'The release build requires CGo.\n' >&2
     exit 1
 fi
+if [[ $target_os == darwin ]]; then
+    checksum_tool=(shasum -a 256)
+    size_tool=(stat -f %z)
+else
+    checksum_tool=(sha256sum)
+    size_tool=(stat -c %s)
+fi
 if [[ $target_os == "$host_os" && $target_arch == $(go env GOHOSTARCH) ]]; then
-    go test ./cmd/... ./internal/...
+    if [[ $target_os == darwin ]]; then
+        go test -tags=nodsp ./cmd/... ./internal/...
+    else
+        go test ./cmd/... ./internal/...
+    fi
 else
     printf 'Cross-building %s-%s; target tests run separately.\n' "$target_os" "$target_arch"
 fi
@@ -37,6 +51,8 @@ if [[ $target_os == windows ]]; then
     executable+=.exe
     # Keep MinGW's POSIX thread runtime inside the console executable.
     ldflags+=' -extldflags=-Wl,-Bstatic'
+elif [[ $target_os == darwin ]]; then
+    ldflags+=' -extld=clang++'
 else
     ldflags+=' -extld=gcc'
 fi
@@ -63,7 +79,7 @@ cp assets/demo.gif assets/terminal.png "$stage/assets/"
 tar -C dist -czf "$archive" "$name"
 (
     cd dist
-    sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+    "${checksum_tool[@]}" "$name.tar.gz" > "$name.tar.gz.sha256"
 )
 # Keep the updater's tarball on both platforms. Explorer can open the ZIP directly.
 if [[ $target_os == windows ]]; then
@@ -80,14 +96,14 @@ with zipfile.ZipFile(root.with_suffix(".zip"), "w", zipfile.ZIP_DEFLATED) as arc
         if path.is_file():
             archive.write(path, path.as_posix())
 ZIP
-        sha256sum "$name.zip" > "$name.zip.sha256"
+        "${checksum_tool[@]}" "$name.zip" > "$name.zip.sha256"
     )
     printf 'Release: %s\n' "$stage.zip"
 fi
 if [[ -n ${UPDATE_BASE_URL:-} ]]; then
     version=$(awk -F'"' '/^const currentVersion = / {print $2; exit}' cmd/spotirip-lossless/update.go)
-    checksum=$(sha256sum "$archive" | awk '{print $1}')
-    size=$(stat -c %s "$archive")
+    checksum=$("${checksum_tool[@]}" "$archive" | awk '{print $1}')
+    size=$("${size_tool[@]}" "$archive")
     url="${UPDATE_BASE_URL%/}/$name.tar.gz"
     platform="$target_os-$target_arch"
     "$python" - "$version" "$platform" "$url" "$checksum" "$size" <<'PY'

@@ -4,11 +4,12 @@
 
 ## Terminal interface
 
-Run `./spotirip-lossless` on Linux or `.\spotirip-lossless.exe` in Windows PowerShell. No second executable is required. Paste a Spotify link, URI or list file, choose **Continue**, then select the output and **Review job**. Nothing runs until you confirm. **System** includes version and update actions. Use **? Help** for keyboard shortcuts.
+Run `./spotirip-lossless` on Linux or macOS, or `.\spotirip-lossless.exe` in Windows PowerShell. No second executable is required. Paste a Spotify link, URI or list file, choose **Continue**, then select the output and **Review job**. Nothing runs until you confirm. **System** includes version and update actions. Use **? Help** for keyboard shortcuts.
 
 - **Windows** — Double-click the extracted EXE to use the default terminal host configured in Windows. Starting it without arguments from PowerShell or Command Prompt keeps the interface in that terminal.
 - **Linux** — Double-click the extracted executable if your file manager permits it. SpotiRip tries `xdg-terminal-exec`, then `$TERMINAL`, then the terminal preference on Xfce, KDE Plasma, Cinnamon or MATE. It falls back to `x-terminal-emulator` and other installed terminals. Running it without arguments in an existing terminal always uses that terminal.
 - **Linux application menu** — If your file manager blocks binary launches, run `bash install-desktop.sh` once from the extracted directory. The menu entry asks the desktop to open SpotiRip in a terminal. Repeat after moving the folder. The entry is stored under `$XDG_DATA_HOME/applications` or `~/.local/share/applications`.
+- **macOS (experimental)** — Double-clicking the executable asks Terminal.app to open the interface. Running it without arguments in an existing terminal keeps the interface in that terminal.
 - **Terminal** — Use at least 56 columns and 18 rows. At 100 × 24 the file preview appears beside the settings. Mouse support depends on your terminal. Use Ctrl+Shift+V to paste if the clipboard helper is unavailable.
 - **Offline demo** — Run `./spotirip-lossless --demo` or `.\spotirip-lossless.exe --demo` in a terminal and click **Try a sample**. No account or network is needed for the demo.
 

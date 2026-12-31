@@ -7,6 +7,7 @@
 - Go 1.27 or newer
 - C and C++17 compilers with CGo enabled and static C++ runtime support
 - MinGW-w64 for Windows targets
+- Apple Clang and the macOS C++ runtime for Darwin targets
 
 The release script needs Bash and Python 3 (`python3` on Linux or `python` in Git Bash on Windows) for validation and ZIP packaging. The Linux Paste button can use Python with Tk as a fallback if no clipboard utility is installed.
 
@@ -34,13 +35,24 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
 
 Go dependencies are vendored. The semantic engine resources are embedded under `internal/spotifyclean/native`.
 
+### macOS (experimental)
+
+On macOS, use the same `nodsp` build and test tags as the release package:
+
+```bash
+go test -tags=nodsp ./cmd/... ./internal/...
+go build -tags=nodsp -ldflags="-linkmode=external -extld=clang++" -o bin/spotirip-lossless ./cmd/spotirip-lossless
+```
+
+The minimal port keeps the existing Spotify Linux client resources and PlayPlay identity. It does not yet regenerate resources from Spotify's macOS client or add native Mach-O resource handling.
+
 Build a release package locally for verification.
 
 ```bash
 ./scripts/build-release.sh
 ```
 
-Linux releases include `install-desktop.sh`. Windows builds also produce a ZIP for Explorer. Both platforms keep a TAR.GZ for self-update. Each archive has a SHA-256 file in `dist/`. Set `UPDATE_BASE_URL` to the release asset directory when generating an update manifest.
+Linux releases include `install-desktop.sh`. Windows builds also produce a ZIP for Explorer. Linux, Windows, and macOS keep a TAR.GZ for self-update. Each archive has a SHA-256 file in `dist/`. Set `UPDATE_BASE_URL` to the release asset directory when generating an update manifest.
 
 ## Local checks
 

@@ -32,7 +32,7 @@ Print the built-in version with:
 
 ## Update process
 
-Both Linux and Windows use the TAR.GZ archives listed in the manifest. The Windows ZIP is for manual installation through Explorer.
+Linux, Windows, and macOS use the TAR.GZ archives listed in the manifest. The Windows ZIP is for manual installation through Explorer.
 
 The updater:
 
