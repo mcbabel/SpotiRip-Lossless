@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 
 	"github.com/Eyevinn/mp4ff/bits"
@@ -50,7 +51,8 @@ var AC3BitrateCodesKbps = []uint16{
 }
 
 // Dac3Box - AC3SpecificBox from ETSI TS 102 366 V1.4.1 F.4 (2017)
-// Extra b
+//
+// Its payload is 3 bytes. Some files have zero bytes before them, which InitialZeroes counts, up to 255.
 type Dac3Box struct {
 	FSCod         byte
 	BSID          byte
@@ -64,7 +66,7 @@ type Dac3Box struct {
 
 // DecodeDac3 - box-specific decode
 func DecodeDac3(hdr BoxHeader, startPos uint64, r io.Reader) (Box, error) {
-	data, err := io.ReadAll(r)
+	data, err := readBoxBody(r, hdr)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +83,9 @@ func DecodeDac3SR(hdr BoxHeader, startPos uint64, sr bits.SliceReader) (Box, err
 }
 
 func decodeDac3FromData(data []byte) (Box, error) {
+	if len(data) < 3 || len(data)-3 > math.MaxUint8 {
+		return nil, fmt.Errorf("dac3 payload of %d bytes, must be 3 bytes after at most %d zero bytes", len(data), math.MaxUint8)
+	}
 	b := Dac3Box{}
 	if len(data) > 3 {
 		b.InitialZeroes = byte(len(data) - 3)
@@ -158,11 +163,15 @@ func (b *Dac3Box) ChannelInfo() (nrChannels int, chanmap uint16) {
 
 func (b *Dac3Box) Info(w io.Writer, specificBoxLevels, indent, indentStep string) error {
 	bd := newInfoDumper(w, indent, b, -1, 0)
-	bd.write(" - sampleRateCode=%d => sampleRate=%d", b.FSCod, AC3SampleRates[b.FSCod])
+	bd.write(" - sampleRateCode=%d => sampleRate=%d", b.FSCod, b.SamplingFrequency())
 	bd.write(" - bitStreamInformation=%d", b.BSID)
-	bd.write(" - audioCodingMode=%d => channelConfiguration=%q", b.ACMod, AC3acmodChannelTable[b.ACMod])
+	acmodName := "unknown"
+	if int(b.ACMod) < len(AC3acmodChannelTable) {
+		acmodName = AC3acmodChannelTable[b.ACMod]
+	}
+	bd.write(" - audioCodingMode=%d => channelConfiguration=%q", b.ACMod, acmodName)
 	bd.write(" - lowFrequencyEffectsChannelOn=%d", b.LFEOn)
-	bd.write(" - bitRateCode=%d => bitrate=%dkbps", b.BitRateCode, AC3BitrateCodesKbps[b.BitRateCode])
+	bd.write(" - bitRateCode=%d => bitrate=%dkbps", b.BitRateCode, ac3BitrateKbps(b.BitRateCode))
 	nrChannels, chanmap := b.ChannelInfo()
 	bd.write(" - nrChannels=%d, chanmap=%04x", nrChannels, chanmap)
 	if b.Reserved != 0 {
@@ -174,15 +183,34 @@ func (b *Dac3Box) Info(w io.Writer, specificBoxLevels, indent, indentStep string
 	return bd.err
 }
 
+func ac3BitrateKbps(code byte) uint16 {
+	if int(code) >= len(AC3BitrateCodesKbps) {
+		return 0
+	}
+	return AC3BitrateCodesKbps[code]
+}
+
+func ac3SampleRate(fscod byte) int {
+	if int(fscod) >= len(AC3SampleRates) {
+		return 0
+	}
+	return AC3SampleRates[fscod]
+}
+
+// BitrateBps returns the AC-3 bitrate in bits per second, or 0 for reserved codes.
 func (b *Dac3Box) BitrateBps() int {
-	return int(AC3BitrateCodesKbps[b.BitRateCode]) * 1000
+	return int(ac3BitrateKbps(b.BitRateCode)) * 1000
 }
 
+// SamplingFrequency returns the AC-3 sampling frequency in Hz, or 0 for reserved codes.
 func (b *Dac3Box) SamplingFrequency() int {
-	return int(AC3SampleRates[b.FSCod])
+	return ac3SampleRate(b.FSCod)
 }
 
-// GetChannelListFromACMod - get list of channels from acmod byte
+// GetChannelListFromACMod returns the channel names for acmod, or nil if acmod is out of range.
 func GetChannelListFromACMod(acmod byte) []string {
+	if int(acmod) >= len(AC3acmodChannelTable) {
+		return nil
+	}
 	return strings.Split(AC3acmodChannelTable[acmod], "/")
 }
