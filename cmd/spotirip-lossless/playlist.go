@@ -16,13 +16,13 @@ func savePlaylist(ctx context.Context, outputDir string, playlist *playlistInfo,
 	if err != nil {
 		return fmt.Errorf("playlist file: %w", err)
 	}
-	fmt.Printf("Playlist: %s (%d of %d tracks)\n", path, written, len(links))
+	status.printf("Playlist: %s (%d of %d tracks)\n", path, written, len(links))
 	if playlist.imageURL != "" {
 		coverPath, err := downloadPlaylistCover(ctx, playlist.imageURL, strings.TrimSuffix(path, ".m3u8"))
 		if err != nil {
-			fmt.Printf("Warning: could not download playlist cover: %v\n", err)
+			status.printf("Warning: could not download playlist cover: %v\n", err)
 		} else {
-			fmt.Printf("Playlist cover: %s\n", coverPath)
+			status.printf("Playlist cover: %s\n", coverPath)
 		}
 	}
 	return nil

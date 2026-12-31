@@ -2,7 +2,7 @@
 
 ## Development setup
 
-Use Linux x86-64, Go 1.27 or newer, CGo, and a C++17 compiler. Install FFmpeg, FFprobe, FLAC, and the development packages listed in `README.md`.
+Use Linux x86-64, Go 1.27 or newer, CGo, and a C++17 compiler. Install FFmpeg, FFprobe, FLAC, and the development packages listed in [the build guide](docs/BUILD.md).
 
 ```bash
 go test ./cmd/... ./internal/...
@@ -21,7 +21,7 @@ Do not include:
 - Spotify executables or machine code,
 - unrelated dependency or formatting changes.
 
-Run `go mod tidy` and `go mod vendor` after dependency changes. Do not change container formats, codecs, or cipher behavior without corresponding verification.
+After changing dependencies, run `go mod tidy`, `go mod vendor` and `python3 scripts/collect-licenses.py`. Include the generated changes in the same pull request. Do not change container formats, codecs, or cipher behavior without corresponding verification.
 
 ## Checks
 
@@ -29,9 +29,11 @@ Before submitting a change:
 
 ```bash
 test -z "$(gofmt -l cmd internal)"
-go test ./cmd/... ./internal/...
-python3 scripts/collect-licenses.py
+go mod tidy -diff
+go mod verify
+go test -race ./cmd/... ./internal/...
 ./scripts/build-release.sh
+python3 scripts/test-terminal.py dist/spotirip-lossless-linux-amd64/spotirip-lossless
 ```
 
 For C, C++, cipher, loader, or resource changes, also perform a real download and a complete decode check. Cover FLAC, OGG, and concurrent downloads when the change affects those paths. Video changes require `--video` and `--video-only` tests with a user-supplied WVD file.

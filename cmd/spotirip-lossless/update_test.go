@@ -132,11 +132,11 @@ func TestPerformUpdateAlreadyCurrent(t *testing.T) {
 
 func TestUpdateArguments(t *testing.T) {
 	options, err := parseArguments([]string{"--self-update", "--update-manifest", "https://example.com/update.json"})
-	if err != nil || !options.selfUpdate || options.updateManifest != "https://example.com/update.json" {
+	if err != nil || !options.SelfUpdate || options.UpdateManifest != "https://example.com/update.json" {
 		t.Fatalf("update arguments: %+v, %v", options, err)
 	}
 	options, err = parseArguments([]string{"--version"})
-	if err != nil || !options.showVersion {
+	if err != nil || !options.ShowVersion {
 		t.Fatalf("version argument: %+v, %v", options, err)
 	}
 }

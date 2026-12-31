@@ -21,7 +21,7 @@ import (
 	"github.com/mcbabel/SpotiRip-Lossless/internal/spotifyclean"
 )
 
-var errRateLimited = errors.New("Spotify is rate limiting this account")
+var errRateLimited = errors.New("Spotify temporarily limited requests")
 
 var errAllFormatsRefused = errors.New("Spotify refused the license for every available format")
 
@@ -80,13 +80,16 @@ func candidateError(quality string) error {
 }
 
 func promptCandidate(candidates []*audiofilespb.ExtendedAudioFile) (int, error) {
-	fmt.Println("Available audio formats:")
+	labels := make([]string, len(candidates))
 	for index, entry := range candidates {
-		fmt.Printf("  %d) %s\n", index+1, audioDescription(entry))
+		labels[index] = audioDescription(entry)
 	}
+	status.formats(labels)
 	reader := bufio.NewReader(os.Stdin)
 	for {
-		fmt.Print("Selection [1 = highest quality]: ")
+		if !status.structured {
+			fmt.Print("Selection [1 = highest quality]: ")
+		}
 		input, err := reader.ReadString('\n')
 		if err != nil && len(input) == 0 {
 			return 0, nil
@@ -99,7 +102,11 @@ func promptCandidate(candidates []*audiofilespb.ExtendedAudioFile) (int, error) 
 		if parseErr == nil && choice >= 1 && choice <= len(candidates) {
 			return choice - 1, nil
 		}
-		fmt.Printf("Enter a number from 1 to %d.\n", len(candidates))
+		if status.structured {
+			status.formats(labels)
+			continue
+		}
+		status.printf("Enter a number from 1 to %d.\n", len(candidates))
 	}
 }
 
@@ -202,7 +209,7 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD {
 		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
 		if err == nil && streamingLicense.CompareAndSwap(false, true) {
-			fmt.Println("Download license unavailable; using the streaming license instead")
+			status.println("Download license unavailable; using the streaming license instead")
 		}
 	}
 	if err != nil {

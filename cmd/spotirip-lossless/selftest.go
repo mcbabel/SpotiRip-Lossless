@@ -34,7 +34,7 @@ func selfTest(ctx context.Context, sp *spclient.Spclient, client *http.Client) e
 	}
 	flacErr := probeAudio(ctx, sp, client, flacID, metadatapb.AudioFile_FLAC_FLAC_24BIT, "fLaC")
 	if flacErr == nil {
-		fmt.Println("Self-test passed: login, metadata, PlayPlay, and cipher are working")
+		status.println("Self-test passed: login, metadata, PlayPlay, and cipher are working")
 		return nil
 	}
 	if isRateLimited(flacErr) {
@@ -66,7 +66,7 @@ func selfTest(ctx context.Context, sp *spclient.Spclient, client *http.Client) e
 		}
 		return fmt.Errorf("PlayPlay: %w", err)
 	}
-	fmt.Printf("Self-test passed: login, metadata, PlayPlay, and cipher are working (verified %s; Spotify refused FLAC for this account)\n", audioDescription(ogg))
+	status.printf("Self-test passed: login, metadata, PlayPlay, and cipher are working (verified %s; Spotify refused FLAC for this account)\n", audioDescription(ogg))
 	return nil
 }
 

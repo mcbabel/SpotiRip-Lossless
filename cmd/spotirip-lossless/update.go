@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 const currentVersion = "2026.12.26.1"
@@ -48,19 +50,9 @@ type updateRun struct {
 	verify      func(string) error
 }
 
-func validUpdateURL(value *url.URL) bool {
-	if value == nil || value.User != nil {
-		return false
-	}
-	if value.Scheme == "https" {
-		return true
-	}
-	return value.Scheme == "http" && (value.Hostname() == "127.0.0.1" || value.Hostname() == "localhost" || value.Hostname() == "::1")
-}
-
 func fetchUpdate(ctx context.Context, client *http.Client, address string, limit int64) ([]byte, string, error) {
 	parsed, err := url.Parse(address)
-	if err != nil || !validUpdateURL(parsed) {
+	if err != nil || !command.ValidUpdateURL(parsed) {
 		return nil, "", fmt.Errorf("only HTTPS update URLs are allowed")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -75,7 +67,7 @@ func fetchUpdate(ctx context.Context, client *http.Client, address string, limit
 	if response.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("Update HTTP %d", response.StatusCode)
 	}
-	if !validUpdateURL(response.Request.URL) {
+	if !command.ValidUpdateURL(response.Request.URL) {
 		return nil, "", fmt.Errorf("unsafe update redirect")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
@@ -256,7 +248,7 @@ func performUpdate(ctx context.Context, run updateRun) (bool, error) {
 		}
 		return false, fmt.Errorf("update failed and was rolled back: %w", err)
 	}
-	fmt.Printf("Installed version %s. Backup: %s\n", manifest.Version, backup)
+	status.printf("Installed version %s. Backup: %s\n", manifest.Version, backup)
 	return true, nil
 }
 
@@ -277,7 +269,7 @@ func loadUpdateSettings(options cliOptions) updateSettings {
 }
 
 func saveUpdateSettings(options cliOptions) error {
-	data, err := json.MarshalIndent(updateSettings{Manifest: options.updateManifest}, "", "  ")
+	data, err := json.MarshalIndent(updateSettings{Manifest: options.UpdateManifest}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -291,10 +283,10 @@ func saveUpdateSettings(options cliOptions) error {
 
 func runSelfUpdate(ctx context.Context, options cliOptions) (bool, error) {
 	settings := loadUpdateSettings(options)
-	if options.updateManifest == "" {
-		options.updateManifest = settings.Manifest
+	if options.UpdateManifest == "" {
+		options.UpdateManifest = settings.Manifest
 	}
-	if options.updateManifest == "" {
+	if options.UpdateManifest == "" {
 		return false, fmt.Errorf("update manifest missing: use --update-manifest URL or SPOTIRIP_LOSSLESS_UPDATE_URL")
 	}
 	executable, err := os.Executable()
@@ -302,14 +294,14 @@ func runSelfUpdate(ctx context.Context, options cliOptions) (bool, error) {
 		return false, err
 	}
 	verify := func(path string) error {
-		command := exec.CommandContext(ctx, path, "--self-test", "--credentials", options.credentialPath)
+		command := exec.CommandContext(ctx, path, "--self-test", "--credentials", options.CredentialPath)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%w\n%s", err, output)
 		}
 		return nil
 	}
-	updated, err := performUpdate(ctx, updateRun{manifestURL: options.updateManifest, currentPath: executable, verify: verify})
+	updated, err := performUpdate(ctx, updateRun{manifestURL: options.UpdateManifest, currentPath: executable, verify: verify})
 	if err != nil {
 		return false, err
 	}
@@ -317,7 +309,7 @@ func runSelfUpdate(ctx context.Context, options cliOptions) (bool, error) {
 		return updated, fmt.Errorf("saving update settings: %w", err)
 	}
 	if !updated {
-		fmt.Printf("Version %s is already up to date.\n", currentVersion)
+		status.printf("Version %s is already up to date.\n", currentVersion)
 	}
 	return updated, nil
 }

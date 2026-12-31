@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -138,21 +140,21 @@ func TestDebugLogPathProtection(t *testing.T) {
 		}
 	}
 	for name, options := range map[string]cliOptions{
-		"credentials": {debugLog: credentials, credentialPath: credentials},
-		"wvd":         {debugLog: wvd, wvdPath: wvd},
-		"link list":   {debugLog: links, link: links},
+		"credentials": {Options: command.Options{DebugLog: credentials, CredentialPath: credentials}},
+		"wvd":         {Options: command.Options{DebugLog: wvd, WVDPath: wvd}},
+		"link list":   {Options: command.Options{DebugLog: links, Link: links}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateDebugLogPath(options); err == nil {
+			if err := options.ValidateDebugLog(); err == nil {
 				t.Fatal("expected protected path error")
 			}
-			data, err := os.ReadFile(options.debugLog)
+			data, err := os.ReadFile(options.DebugLog)
 			if err != nil || string(data) != "keep" {
 				t.Fatalf("protected file changed: %q, %v", data, err)
 			}
 		})
 	}
-	if err := validateDebugLogPath(cliOptions{debugLog: filepath.Join(directory, "debug.log"), credentialPath: credentials, wvdPath: wvd, link: links}); err != nil {
+	if err := (cliOptions{Options: command.Options{DebugLog: filepath.Join(directory, "debug.log"), CredentialPath: credentials, WVDPath: wvd, Link: links}}).ValidateDebugLog(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -161,7 +163,7 @@ func TestDebugLogArguments(t *testing.T) {
 	track := "https://open.spotify.com/track/2GxrNKugF82CnoRFbQfzPf"
 	for _, arguments := range [][]string{{"--debug-log", "debug.log", track}, {"--debug-log=debug.log", track}} {
 		options, err := parseArguments(arguments)
-		if err != nil || options.debugLog != "debug.log" {
+		if err != nil || options.DebugLog != "debug.log" {
 			t.Fatalf("debug arguments %v: %+v, %v", arguments, options, err)
 		}
 	}

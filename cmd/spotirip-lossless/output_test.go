@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 func TestSafeNameForOS(t *testing.T) {
@@ -52,7 +53,7 @@ func TestRenderOutputPathTrimsTrailingNamePunctuation(t *testing.T) {
 		Album:  &metadatapb.Album{Name: ptr(title)},
 		Artist: []*metadatapb.Artist{{Name: ptr("fakemink")}},
 	}
-	path, err := renderOutputPath(cliOptions{outputDir: "downloads"}, track, ".flac")
+	path, err := renderOutputPath(cliOptions{Options: command.Options{OutputDir: "downloads"}}, track, ".flac")
 	if err != nil {
 		t.Fatal(err)
 	}

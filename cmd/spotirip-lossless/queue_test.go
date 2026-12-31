@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 func TestPlanDownloads(t *testing.T) {
@@ -27,7 +29,7 @@ func TestPlanDownloads(t *testing.T) {
 		{"both", both, "skip", audio.audio},
 	} {
 		t.Run(tc.mode+"-want-"+tc.want, func(t *testing.T) {
-			options := cliOptions{video: tc.mode != "audio", videoOnly: tc.mode == "video", onDuplicate: "skip"}
+			options := cliOptions{Options: command.Options{Video: tc.mode != "audio", VideoOnly: tc.mode == "video", OnDuplicate: "skip"}}
 			jobs, paths := planDownloads([]string{link}, options, map[string]mediaPaths{link: tc.have})
 			if paths[link] != tc.playlist {
 				t.Errorf("playlist path = %q, want %q", paths[link], tc.playlist)
@@ -38,7 +40,7 @@ func TestPlanDownloads(t *testing.T) {
 				}
 				return
 			}
-			if len(jobs) != 1 || jobs[0].link != link || jobs[0].video != (tc.want != "audio") || jobs[0].videoOnly != (tc.want == "video") {
+			if len(jobs) != 1 || jobs[0].Link != link || jobs[0].Video != (tc.want != "audio") || jobs[0].VideoOnly != (tc.want == "video") {
 				t.Fatalf("jobs = %+v, want one %s job", jobs, tc.want)
 			}
 		})
@@ -52,11 +54,11 @@ func TestPlanMixedBatch(t *testing.T) {
 		"video": {video: "old.mp4"},
 		"both":  {audio: "both.ogg", video: "both.mp4"},
 	}
-	options := cliOptions{video: true, onDuplicate: "skip"}
+	options := cliOptions{Options: command.Options{Video: true, OnDuplicate: "skip"}}
 	jobs, paths := planDownloads(order, options, index)
-	if len(jobs) != 3 || jobs[0].link != "audio" || !jobs[0].videoOnly ||
-		jobs[1].link != "video" || jobs[1].video || jobs[1].videoOnly ||
-		jobs[2].link != "new" || !jobs[2].video || jobs[2].videoOnly {
+	if len(jobs) != 3 || jobs[0].Link != "audio" || !jobs[0].VideoOnly ||
+		jobs[1].Link != "video" || jobs[1].Video || jobs[1].VideoOnly ||
+		jobs[2].Link != "new" || !jobs[2].Video || jobs[2].VideoOnly {
 		t.Fatalf("unexpected jobs: %+v", jobs)
 	}
 	if len(paths) != 2 || paths["audio"] != "old.flac" || paths["both"] != "both.ogg" {

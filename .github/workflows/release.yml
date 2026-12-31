@@ -42,6 +42,8 @@ jobs:
           test "${TAG#v}" = "$(./spotirip-lossless-linux-amd64/spotirip-lossless --version)"
           sha256sum -c spotirip-lossless-linux-amd64.tar.gz.sha256
           sha256sum -c spotirip-lossless-windows-amd64.tar.gz.sha256
+          sha256sum -c spotirip-lossless-windows-amd64.zip.sha256
+          python3 -m zipfile -t spotirip-lossless-windows-amd64.zip
           python3 -c 'import json; m = json.load(open("update-manifest.json")); assert set(m["platforms"]) == {"linux-amd64", "windows-amd64"}'
       - name: Publish GitHub release
         env:
@@ -52,6 +54,8 @@ jobs:
           dist/spotirip-lossless-linux-amd64.tar.gz.sha256
           dist/spotirip-lossless-windows-amd64.tar.gz
           dist/spotirip-lossless-windows-amd64.tar.gz.sha256
+          dist/spotirip-lossless-windows-amd64.zip
+          dist/spotirip-lossless-windows-amd64.zip.sha256
           dist/update-manifest.json
           --title "SpotiRip Lossless ${{ github.ref_name }}"
           --notes-file RELEASE_NOTES.md

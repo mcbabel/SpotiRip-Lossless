@@ -113,18 +113,18 @@ func planDownloads(links []string, options cliOptions, index map[string]mediaPat
 	paths := make(map[string]string)
 	for _, link := range links {
 		existing := index[link]
-		if path := existing.playlistPath(options.videoOnly); path != "" {
+		if path := existing.playlistPath(options.VideoOnly); path != "" {
 			paths[link] = path
 		}
-		needAudio := !options.videoOnly && existing.audio == ""
-		needVideo := (options.video || options.videoOnly) && existing.video == ""
+		needAudio := !options.VideoOnly && existing.audio == ""
+		needVideo := (options.Video || options.VideoOnly) && existing.video == ""
 		if !needAudio && !needVideo {
 			continue
 		}
 		job := options
-		job.link = link
-		job.video = needVideo
-		job.videoOnly = !needAudio
+		job.Link = link
+		job.Video = needVideo
+		job.VideoOnly = !needAudio
 		pending = append(pending, job)
 	}
 	return pending, paths

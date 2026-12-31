@@ -13,3 +13,6 @@
 *.gz binary
 *.bin binary
 *.gif binary
+*.png binary
+vendor/** linguist-vendored
+licenses/** linguist-vendored

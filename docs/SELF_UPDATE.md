@@ -32,6 +32,8 @@ Print the built-in version with:
 
 ## Update process
 
+Both Linux and Windows use the TAR.GZ archives listed in the manifest. The Windows ZIP is for manual installation through Explorer.
+
 The updater:
 
 1. downloads at most 1 MiB of manifest over HTTPS,

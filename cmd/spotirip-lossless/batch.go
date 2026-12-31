@@ -14,6 +14,7 @@ import (
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
 	"github.com/devgianlu/go-librespot/session"
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 type batchResult struct {
@@ -21,6 +22,8 @@ type batchResult struct {
 	path string
 	err  error
 }
+
+var errSource = errors.New("invalid or empty source")
 
 var errNotStarted = errors.New("not started")
 
@@ -30,8 +33,8 @@ type playlistInfo struct {
 }
 
 func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistInfo, error) {
-	if info, err := os.Stat(options.link); err == nil && info.Mode().IsRegular() {
-		data, err := os.ReadFile(options.link)
+	if info, err := os.Stat(options.Link); err == nil && info.Mode().IsRegular() {
+		data, err := os.ReadFile(options.Link)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -42,7 +45,7 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 				continue
 			}
 			nested := options
-			nested.link = line
+			nested.Link = line
 			resolved, _, err := resolveLinks(ctx, nested)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", line, err)
@@ -51,16 +54,16 @@ func resolveLinks(ctx context.Context, options cliOptions) ([]string, *playlistI
 		}
 		return links, nil, nil
 	}
-	kind, id := splitSpotifyLink(options.link)
+	kind, id := splitSpotifyLink(options.Link)
 	if kind == "track" || kind == "episode" {
-		canonical := canonicalTrack(options.link)
+		canonical := canonicalTrack(options.Link)
 		if canonical == "" {
-			return nil, nil, fmt.Errorf("a valid Spotify track or episode link is required")
+			return nil, nil, fmt.Errorf("%w: a valid Spotify track or episode link is required", errSource)
 		}
 		return []string{canonical}, nil, nil
 	}
 	if kind != "album" && kind != "artist" && kind != "playlist" {
-		return nil, nil, fmt.Errorf("a supported Spotify link or link list is required")
+		return nil, nil, fmt.Errorf("%w: a supported Spotify link or link list is required", errSource)
 	}
 	sess, _, err := openSession(ctx, options)
 	if err != nil {
@@ -197,13 +200,13 @@ func planLinks(links []string, limit int) (queue, order []string) {
 }
 
 func run(ctx context.Context, options cliOptions) error {
-	kind, id := splitSpotifyLink(options.link)
+	kind, id := splitSpotifyLink(options.Link)
 	if kind == "" {
 		kind = "file"
 		id = "<redacted>"
 	}
-	options.debug.Printf("command_start version=%s input_kind=%s input_id=%s concurrent=%d audio_quality=%s video=%t video_only=%t verify=%t", currentVersion, kind, id, options.concurrent, options.audioQuality, options.video, options.videoOnly, options.verify)
-	if options.selfTest {
+	options.debug.Printf("command_start version=%s input_kind=%s input_id=%s concurrent=%d audio_quality=%s video=%t video_only=%t verify=%t", currentVersion, kind, id, options.Concurrent, options.AudioQuality, options.Video, options.VideoOnly, options.Verify)
+	if options.SelfTest {
 		sess, client, err := openSession(ctx, options)
 		if err != nil {
 			return err
@@ -215,34 +218,30 @@ func run(ctx context.Context, options cliOptions) error {
 	if err != nil {
 		return err
 	}
-	queue, order := planLinks(links, options.limit)
+	queue, order := planLinks(links, options.Limit)
 	if len(queue) == 0 {
-		return fmt.Errorf("no tracks found to download")
+		return fmt.Errorf("%w: no tracks found to download", errSource)
 	}
 	var index map[string]mediaPaths
-	if options.onDuplicate == "skip" {
-		index, err = buildDuplicateIndex(options.outputDir)
+	if options.OnDuplicate == "skip" {
+		index, err = buildDuplicateIndex(options.OutputDir)
 		if err != nil {
 			return err
 		}
 	}
 	pending, paths := planDownloads(queue, options, index)
+	counts := command.Counts{Total: len(queue), Existing: len(queue) - len(pending)}
+	status.batch(counts)
 	if len(pending) == 0 {
-		fmt.Println("All existing files will be skipped")
+		status.println("All existing files will be skipped")
 		if playlist != nil {
-			return savePlaylist(ctx, options.outputDir, playlist, order, paths)
+			return savePlaylist(ctx, options.OutputDir, playlist, order, paths)
 		}
 		return nil
 	}
-	workers := options.concurrent
-	if workers == 0 {
-		workers = 2
-	}
-	if workers < 1 || workers > 3 {
-		return fmt.Errorf("--concurrent must be between 1 and 3")
-	}
-	if options.selectFormat {
-		workers = 1
+	workers := options.Workers()
+	if workers < 1 || workers > command.MaxWorkers {
+		return fmt.Errorf("--concurrent must be between 1 and %d", command.MaxWorkers)
 	}
 	licenseCtx, cancelLicenses := context.WithCancel(ctx)
 	defer cancelLicenses()
@@ -250,7 +249,7 @@ func run(ctx context.Context, options cliOptions) error {
 	var pacingMu sync.Mutex
 	var started int
 	jobs := make(chan cliOptions)
-	results := make(chan batchResult, len(pending))
+	results := make(chan batchResult, workers)
 	var workersWG sync.WaitGroup
 	workersWG.Add(workers)
 	for i := 0; i < workers; i++ {
@@ -265,7 +264,7 @@ func run(ctx context.Context, options cliOptions) error {
 				}
 			}()
 			for jobOptions := range jobs {
-				link := jobOptions.link
+				link := jobOptions.Link
 				if rateLimited.Load() {
 					results <- batchResult{link: link, err: errNotStarted}
 					continue
@@ -302,7 +301,7 @@ func run(ctx context.Context, options cliOptions) error {
 					}
 				}
 				// A combined request may have needed only the video. Keep its existing audio entry.
-				results <- batchResult{link: link, path: saved.playlistPath(options.videoOnly), err: err}
+				results <- batchResult{link: link, path: saved.playlistPath(options.VideoOnly), err: err}
 			}
 		}()
 	}
@@ -315,45 +314,42 @@ func run(ctx context.Context, options cliOptions) error {
 		}
 		close(jobs)
 	}()
-	workersWG.Wait()
-	close(results)
-	var failures []string
-	received, succeeded, notStarted := 0, 0, 0
+	go func() {
+		workersWG.Wait()
+		close(results)
+	}()
+	var failures []error
 	for result := range results {
-		received++
 		if result.path != "" {
 			paths[result.link] = result.path
 		}
-		if result.err == nil || errors.Is(result.err, errDuplicate) {
-			succeeded++
-			continue
-		}
 		if errors.Is(result.err, errNotStarted) {
-			notStarted++
 			continue
 		}
-		failures = append(failures, fmt.Sprintf("%s: %v", result.link, result.err))
-	}
-	notStarted += len(pending) - received
-	fmt.Printf("Downloads completed: %d succeeded, %d failed", succeeded, len(failures))
-	if notStarted > 0 {
-		fmt.Printf(", %d not started", notStarted)
-	}
-	fmt.Println()
-	if playlist != nil {
-		if err := savePlaylist(ctx, options.outputDir, playlist, order, paths); err != nil {
-			failures = append(failures, err.Error())
+		addResult(&counts, result.err)
+		status.batch(counts)
+		if result.err != nil && !errors.Is(result.err, errDuplicate) {
+			failures = append(failures, fmt.Errorf("%s: %w", result.link, result.err))
 		}
 	}
-	var messages []string
-	if len(failures) > 0 {
-		messages = append(messages, fmt.Sprintf("failed downloads:\n%s", strings.Join(failures, "\n")))
+	status.summary(counts.Completed, counts.Failed, counts.Remaining())
+	if playlist != nil {
+		if err := savePlaylist(ctx, options.OutputDir, playlist, order, paths); err != nil {
+			failures = append(failures, err)
+		}
 	}
-	if rateLimited.Load() {
-		messages = append(messages, fmt.Sprintf("%v; wait and run the command again, completed files are kept", errRateLimited))
+	return errors.Join(failures...)
+}
+
+func addResult(counts *command.Counts, err error) {
+	switch {
+	case err == nil:
+		counts.Completed++
+	case errors.Is(err, errDuplicate):
+		counts.Existing++
+	case errors.Is(err, errNotStarted):
+		return
+	default:
+		counts.Failed++
 	}
-	if len(messages) > 0 {
-		return errors.New(strings.Join(messages, "\n"))
-	}
-	return nil
 }

@@ -4,6 +4,26 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ## Unreleased
 
+### Added
+
+- Choose file names and folders independently and preview the result offline.
+- Save startup preferences and named profiles for the terminal interface and CLI.
+- Show live batch totals, explain common problems and open the output folder from Activity.
+- Highlight unsupported podcast quality and missing local tools. Explain regional Lossless limits using the Spotify account country only after FLAC is unavailable or refused.
+- Launch the integrated mouse and keyboard interface when SpotiRip starts without arguments. Keep explicit CLI jobs in command-line mode.
+- Support desktop launches in the configured terminal and include an optional Linux application menu installer.
+- Add `--tui` for the current terminal and `--demo` for an offline preview.
+- Offer a Windows ZIP with a SHA-256 checksum alongside the existing update archives.
+- Test the terminal version action and check generated dependencies and licenses in CI.
+
+### Changed
+
+- For music, `--audio-quality flac` now prefers FLAC and allows the next best available format. Report the actual replacement after saving. Manual selections remain fixed.
+- Share CLI and terminal options, validate output templates early and report job status through structured events.
+- Separate command startup, argument parsing, output paths and job handling.
+- Align vendored dependencies with the local reference modules.
+- Move the full option reference and build instructions to the packaged documentation.
+
 ### Fixed
 
 - Check audio and video duplicates separately, including when only one output of a combined request exists

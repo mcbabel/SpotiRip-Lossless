@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 func TestVideoPlaylistKeepsRepeatedEntries(t *testing.T) {
@@ -19,10 +20,10 @@ func TestVideoPlaylistKeepsRepeatedEntries(t *testing.T) {
 	if !slices.Equal(queue, []string{episode, track}) || !slices.Equal(order, []string{episode, track, episode}) {
 		t.Fatalf("queue = %v, playlist order = %v", queue, order)
 	}
-	opts := cliOptions{outputDir: dir, outputTemplate: "{title}.{ext}", video: true, videoOnly: true, onDuplicate: "skip"}
+	opts := cliOptions{Options: command.Options{OutputDir: dir, OutputTemplate: "{title}.{ext}", Video: true, VideoOnly: true, OnDuplicate: "skip"}}
 	index := map[string]mediaPaths{track: {audio: filepath.Join(dir, "Song.flac"), video: filepath.Join(dir, "Song.mp4")}}
 	jobs, paths := planDownloads(queue, opts, index)
-	if len(jobs) != 1 || jobs[0].link != episode {
+	if len(jobs) != 1 || jobs[0].Link != episode {
 		t.Fatalf("expected one new episode, got %+v", jobs)
 	}
 	meta := &metadatapb.Track{Name: ptr("Episode")}
@@ -33,7 +34,7 @@ func TestVideoPlaylistKeepsRepeatedEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := mediaPaths{video: path}
-	paths[episode] = saved.playlistPath(opts.videoOnly)
+	paths[episode] = saved.playlistPath(opts.VideoOnly)
 	target, written, err := writeM3U(dir, "Videos", order, paths)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestVideoPlaylistKeepsRepeatedEntries(t *testing.T) {
 
 func TestVideoOutputPaths(t *testing.T) {
 	dir := t.TempDir()
-	opts := cliOptions{outputDir: dir, outputTemplate: "{title}.{ext}", onDuplicate: "skip"}
+	opts := cliOptions{Options: command.Options{OutputDir: dir, OutputTemplate: "{title}.{ext}", OnDuplicate: "skip"}}
 	meta := &metadatapb.Track{Name: ptr("Movie")}
 	existing := filepath.Join(dir, "Movie.mp4")
 	if err := os.WriteFile(existing, nil, 0o600); err != nil {
@@ -60,14 +61,14 @@ func TestVideoOutputPaths(t *testing.T) {
 	if !errors.Is(err, errDuplicate) || path != existing {
 		t.Fatalf("skip returned %q, %v", path, err)
 	}
-	opts.onDuplicate = "new"
+	opts.OnDuplicate = "new"
 	path, err = saveVideoOutput(opts, meta, func(path string) error {
 		return os.WriteFile(path, nil, 0o600)
 	})
 	if err != nil || path != filepath.Join(dir, "Movie (1).mp4") {
 		t.Fatalf("new returned %q, %v", path, err)
 	}
-	opts.onDuplicate = "replace"
+	opts.OnDuplicate = "replace"
 	failed := errors.New("write failed")
 	path, err = saveVideoOutput(opts, meta, func(string) error { return failed })
 	if !errors.Is(err, failed) || path != "" {

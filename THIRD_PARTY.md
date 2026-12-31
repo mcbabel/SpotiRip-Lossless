@@ -17,6 +17,10 @@ SpotiRip Lossless includes or uses the following components. First-party licensi
 - License: `reference/gowidevine/LICENSE`
 - Usage: Widevine challenge generation, license processing, and MP4 CENC decryption
 
+## Terminal interface
+
+The interactive interface uses [tcell](https://github.com/gdamore/tcell) for screen and mouse events, [go-runewidth](https://github.com/mattn/go-runewidth) for text layout and Go's x/term module for terminal detection. Their licenses and dependencies are included under `licenses/vendor`.
+
 ## Go modules
 
 The complete module list is in `go.mod`; build inputs are vendored in `vendor/`. These include `mp4ff`, Protocol Buffers, and networking and audio packages required by go-librespot. Corresponding license texts are collected in the `licenses` directory.

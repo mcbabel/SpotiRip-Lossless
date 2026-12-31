@@ -23,6 +23,7 @@ import (
 	"github.com/devgianlu/go-librespot/spclient"
 	widevine "github.com/iyear/gowidevine"
 	widevinepb "github.com/iyear/gowidevine/widevinepb"
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -401,7 +402,7 @@ func downloadProfile(ctx context.Context, client *http.Client, manifest *videoMa
 				progressMu.Lock()
 				completed++
 				if completed%10 == 0 || completed == len(items) {
-					fmt.Printf("\r  %s %d%%", profile.MimeType, completed*100/len(items))
+					status.progress(profile.MimeType, completed*100/len(items))
 				}
 				progressMu.Unlock()
 			}
@@ -414,7 +415,7 @@ func downloadProfile(ctx context.Context, client *http.Client, manifest *videoMa
 	default:
 	}
 	progressMu.Lock()
-	fmt.Println()
+	status.println()
 	progressMu.Unlock()
 	if err := assembleSegments(path, items); err != nil {
 		return err
@@ -592,12 +593,12 @@ func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *h
 	if err := json.Unmarshal(manifestData, &manifest); err != nil {
 		return fmt.Errorf("video manifest: %w", err)
 	}
-	video, audio, err := manifest.selectProfiles(options.videoQuality)
+	video, audio, err := manifest.selectProfiles(options.VideoQuality)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Video: %dx%d, %.1f Mbit/s; AAC: %.0f kbit/s\n", video.VideoWidth, video.VideoHeight, float64(video.MaxBitrate)/1e6, float64(audio.MaxBitrate)/1000)
-	keys, err := acquireVideoKeys(ctx, sp, &manifest, options.wvdPath)
+	status.printf("Video: %dx%d, %.1f Mbit/s; AAC: %.0f kbit/s\n", video.VideoWidth, video.VideoHeight, float64(video.MaxBitrate)/1e6, float64(audio.MaxBitrate)/1000)
+	keys, err := acquireVideoKeys(ctx, sp, &manifest, options.WVDPath)
 	if err != nil {
 		return err
 	}
@@ -605,7 +606,7 @@ func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *h
 		return err
 	}
 	var subtitleFiles []subtitleFile
-	if options.subtitles {
+	if options.Subtitles {
 		subtitleFiles, err = downloadSubtitles(ctx, client, &manifest, outputPath)
 		if err != nil {
 			return err
@@ -621,7 +622,7 @@ func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *h
 	}
 	downloadClient := *client
 	downloadClient.Timeout = 0
-	fmt.Println("Downloading video and audio tracks ...")
+	status.println("Downloading video and audio tracks ...")
 	var progressMu sync.Mutex
 	if err := runTwo(
 		func() error {
@@ -647,24 +648,24 @@ func downloadVideoManifest(ctx context.Context, sp *spclient.Spclient, client *h
 	if err != nil {
 		return fmt.Errorf("ffmpeg is required to mux the video file: %w", err)
 	}
-	cover, err := downloadCover(ctx, client, track, options.outputDir)
+	cover, err := downloadCover(ctx, client, track, options.OutputDir)
 	if err != nil {
-		fmt.Printf("Warning: could not download cover: %v\n", err)
+		status.printf("Warning: could not download cover: %v\n", err)
 		cover = ""
 	}
 	if cover != "" {
 		defer os.Remove(cover)
 	}
-	if err := muxVideo(ctx, ffmpeg, videoSource, audioSource, outputPath, subtitleFiles, cover, track, options.link); err != nil {
+	if err := muxVideo(ctx, ffmpeg, videoSource, audioSource, outputPath, subtitleFiles, cover, track, options.Link); err != nil {
 		return err
 	}
-	if options.verify {
+	if options.Verify {
 		if err := verifyMedia(ctx, outputPath); err != nil {
 			return err
 		}
-		fmt.Printf("Validated: %s\n", outputPath)
+		status.printf("Validated: %s\n", outputPath)
 	}
-	fmt.Printf("Video completed: %s\n", outputPath)
+	status.saved(command.VideoSaved, outputPath)
 	return nil
 }
 

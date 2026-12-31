@@ -72,36 +72,6 @@ func (l *debugLogger) Close() error {
 	return l.file.Close()
 }
 
-func sameFilePath(first, second string) bool {
-	if first == "" || second == "" {
-		return false
-	}
-	firstAbs, firstErr := filepath.Abs(first)
-	secondAbs, secondErr := filepath.Abs(second)
-	if firstErr == nil && secondErr == nil && firstAbs == secondAbs {
-		return true
-	}
-	firstInfo, firstErr := os.Stat(first)
-	secondInfo, secondErr := os.Stat(second)
-	return firstErr == nil && secondErr == nil && os.SameFile(firstInfo, secondInfo)
-}
-
-func validateDebugLogPath(options cliOptions) error {
-	if options.debugLog == "" {
-		return nil
-	}
-	protected := []string{options.credentialPath, options.wvdPath}
-	if kind, _ := splitSpotifyLink(options.link); kind == "" {
-		protected = append(protected, options.link)
-	}
-	for _, path := range protected {
-		if sameFilePath(options.debugLog, path) {
-			return fmt.Errorf("debug log must not overwrite %s", path)
-		}
-	}
-	return nil
-}
-
 func redactDebugURL(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {

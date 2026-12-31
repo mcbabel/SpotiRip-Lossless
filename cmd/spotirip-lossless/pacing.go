@@ -58,6 +58,6 @@ func waitForPacing(ctx context.Context, index int) error {
 		cooldown += 30*time.Second + randomJitter(90*time.Second)
 		label = "Longer pause before the next track"
 	}
-	fmt.Printf("%s: %s\n", label, formatWait(cooldown))
+	status.printf("%s: %s\n", label, formatWait(cooldown))
 	return waitFor(ctx, cooldown)
 }

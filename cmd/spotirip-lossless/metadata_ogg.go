@@ -298,7 +298,7 @@ func embedOggMetadata(path, coverPath string, track *metadatapb.Track, link stri
 		return err
 	}
 	if !oggStreamComplete(pages) {
-		fmt.Printf("Warning: the OGG stream has no end-of-stream page; the file may be incomplete\n")
+		status.printf("Warning: the OGG stream has no end-of-stream page; the file may be incomplete\n")
 	}
 	return nil
 }
