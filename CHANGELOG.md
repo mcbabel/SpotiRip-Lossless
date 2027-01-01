@@ -2,6 +2,12 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
+## Unreleased
+
+### Changed
+
+- Embed the largest cover Spotify keeps for an album instead of the largest copy listed in the metadata. The image server keeps a larger copy for most albums; the download falls back to the listed copy when it is missing or not larger.
+
 ## 2027.1.1.1
 
 ### Added

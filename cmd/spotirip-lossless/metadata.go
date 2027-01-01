@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"os"
@@ -66,30 +69,69 @@ func ensureCoverMetadata(ctx context.Context, sp *spclient.Spclient, track *meta
 	return nil
 }
 
-func downloadCover(ctx context.Context, client *http.Client, track *metadatapb.Track, outputDir string) (string, error) {
-	image := largestCover(track)
-	if image == nil {
-		return "", nil
+const coverSizeLimit = 32 * 1024 * 1024
+
+// largeCoverURL returns the address of the largest copy Spotify keeps for an
+// album cover. The four size characters of the file id select the rendition,
+// and the metadata only lists the 64, 300 and 640 pixel copies.
+func largeCoverURL(fileID []byte) (string, bool) {
+	id := hex.EncodeToString(fileID)
+	if len(id) != 40 || !strings.HasPrefix(id, "ab67616d0000") {
+		return "", false
 	}
-	url := "https://i.scdn.co/image/" + hex.EncodeToString(image.GetFileId())
+	return "https://i.scdn.co/image/ab67616d000082c1" + id[16:], true
+}
+
+func imageArea(data []byte) (int, bool) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return 0, false
+	}
+	return config.Width * config.Height, true
+}
+
+func fetchCover(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	response, err := doWithRetry(ctx, client, request)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Cover HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("Cover HTTP %d", response.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 32*1024*1024+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, coverSizeLimit+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(data) == 0 || len(data) > 32*1024*1024 {
-		return "", fmt.Errorf("invalid cover size")
+	if len(data) == 0 || len(data) > coverSizeLimit {
+		return nil, fmt.Errorf("invalid cover size")
+	}
+	return data, nil
+}
+
+func downloadCover(ctx context.Context, client *http.Client, track *metadatapb.Track, outputDir string) (string, error) {
+	entry := largestCover(track)
+	if entry == nil {
+		return "", nil
+	}
+	var data []byte
+	if large, ok := largeCoverURL(entry.GetFileId()); ok {
+		if candidate, err := fetchCover(ctx, client, large); err == nil {
+			if area, ok := imageArea(candidate); ok && area > int(entry.GetWidth())*int(entry.GetHeight()) {
+				data = candidate
+			}
+		}
+	}
+	if data == nil {
+		fetched, err := fetchCover(ctx, client, "https://i.scdn.co/image/"+hex.EncodeToString(entry.GetFileId()))
+		if err != nil {
+			return "", err
+		}
+		data = fetched
 	}
 	file, err := os.CreateTemp(outputDir, ".cover-*.img")
 	if err != nil {
