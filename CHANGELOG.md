@@ -8,6 +8,10 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 - Embed the largest cover Spotify keeps for an album instead of the largest copy listed in the metadata. The image server keeps a larger copy for most albums; the download falls back to the listed copy when it is missing or not larger.
 
+### Fixed
+
+- Use the manifest of the latest published release for updates when no manifest is configured, so the update action works without a one-time setup.
+
 ## 2027.1.1.1
 
 ### Added

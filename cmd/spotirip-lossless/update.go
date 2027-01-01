@@ -28,6 +28,11 @@ import (
 const currentVersion = "2027.1.1.1"
 const maxUpdateSize = 256 << 20
 
+// defaultUpdateManifest is the manifest of the latest published release. It
+// applies when no manifest is configured on the command line, in the settings
+// file or in the environment.
+const defaultUpdateManifest = "https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/update-manifest.json"
+
 type updatePackage struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
@@ -281,14 +286,20 @@ func saveUpdateSettings(options cliOptions) error {
 	return os.Rename(temporary, path)
 }
 
+// resolveUpdateManifest prefers the command line, then the settings file and
+// the environment, and falls back to the latest published release.
+func resolveUpdateManifest(options cliOptions) string {
+	if options.UpdateManifest != "" {
+		return options.UpdateManifest
+	}
+	if manifest := loadUpdateSettings(options).Manifest; manifest != "" {
+		return manifest
+	}
+	return defaultUpdateManifest
+}
+
 func runSelfUpdate(ctx context.Context, options cliOptions) (bool, error) {
-	settings := loadUpdateSettings(options)
-	if options.UpdateManifest == "" {
-		options.UpdateManifest = settings.Manifest
-	}
-	if options.UpdateManifest == "" {
-		return false, fmt.Errorf("update manifest missing: use --update-manifest URL or SPOTIRIP_LOSSLESS_UPDATE_URL")
-	}
+	options.UpdateManifest = resolveUpdateManifest(options)
 	executable, err := os.Executable()
 	if err != nil {
 		return false, err

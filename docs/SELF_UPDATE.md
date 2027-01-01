@@ -6,6 +6,8 @@ On Windows, run `spotirip-lossless.exe` instead of `./spotirip-lossless`; in CMD
 
 ## Initial manifest configuration
 
+Without any configuration the built-in manifest of the latest published release is used, so `--self-update` works out of the box.
+
 ```bash
 ./spotirip-lossless --self-update \
   --update-manifest "https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/update-manifest.json"

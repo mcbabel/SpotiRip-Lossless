@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
 func testArchive(t *testing.T, content []byte) []byte {
@@ -138,6 +140,22 @@ func TestUpdateArguments(t *testing.T) {
 	options, err = parseArguments([]string{"--version"})
 	if err != nil || !options.ShowVersion {
 		t.Fatalf("version argument: %+v, %v", options, err)
+	}
+}
+
+func TestResolveUpdateManifest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("SPOTIRIP_LOSSLESS_UPDATE_URL", "")
+	if got := resolveUpdateManifest(cliOptions{}); got != defaultUpdateManifest {
+		t.Fatalf("default manifest = %q, want %q", got, defaultUpdateManifest)
+	}
+	t.Setenv("SPOTIRIP_LOSSLESS_UPDATE_URL", "https://example.com/environment.json")
+	if got := resolveUpdateManifest(cliOptions{}); got != "https://example.com/environment.json" {
+		t.Fatalf("environment manifest = %q", got)
+	}
+	options := cliOptions{Options: command.Options{UpdateManifest: "https://example.com/flag.json"}}
+	if got := resolveUpdateManifest(options); got != "https://example.com/flag.json" {
+		t.Fatalf("flag manifest = %q", got)
 	}
 }
 
