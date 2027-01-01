@@ -4,7 +4,7 @@ Save Spotify tracks, playlists, podcast episodes and videos on **Linux or Window
 
 **Want FLAC?** [Check Spotify Lossless availability by country](docs/LOSSLESS.md) before installing. Other formats such as Ogg Vorbis may still be available in listed countries.
 
-[**Download for Linux**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-linux-amd64.tar.gz) · [**Download for Windows**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest) · [CLI reference](docs/CLI.md#options) · [Build from source](docs/BUILD.md) · [Sponsor MCbabel](https://github.com/sponsors/mcbabel)
+[**Download for Linux**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-linux-amd64.tar.gz) · [**Download for Windows**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-windows-amd64.zip) · [CLI reference](docs/CLI.md#options) · [Build from source](docs/BUILD.md) · [Sponsor MCbabel](https://github.com/sponsors/mcbabel)
 
 ![SpotiRip Lossless interactive start screen](assets/terminal.png)
 
