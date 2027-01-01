@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions use numeric dotted identifiers and release tags use the same value prefixed with `v`.
 
-## Unreleased
+## 2027.1.1.1
 
 ### Added
 
@@ -15,6 +15,7 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 - Add `--tui` for the current terminal and `--demo` for an offline preview.
 - Offer a Windows ZIP with a SHA-256 checksum alongside the existing update archives.
 - Test the terminal version action and check generated dependencies and licenses in CI.
+- Offer the next best format once per run when an explicit Lossless request is declined and the account country is listed as unavailable.
 
 ### Changed
 
@@ -23,6 +24,9 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 - Separate command startup, argument parsing, output paths and job handling.
 - Align vendored dependencies with the local reference modules.
 - Move the full option reference and build instructions to the packaged documentation.
+- A rate-limited license request tests the other license method at once, waits five minutes, tests both methods again and then stops the batch with a hint to try again in 30 minutes. Completed files are kept.
+- An explicit Lossless request that Spotify declines follows the same five-minute rule when the account country is not listed as unavailable. The decision waits up to eight seconds for the account country.
+- Update the reference module dependencies: coder/websocket 1.8.17, golang.org/x/crypto and golang.org/x/net.
 
 ### Fixed
 

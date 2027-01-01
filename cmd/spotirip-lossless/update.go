@@ -25,7 +25,7 @@ import (
 	"github.com/mcbabel/SpotiRip-Lossless/internal/command"
 )
 
-const currentVersion = "2026.12.26.1"
+const currentVersion = "2027.1.1.1"
 const maxUpdateSize = 256 << 20
 
 type updatePackage struct {
