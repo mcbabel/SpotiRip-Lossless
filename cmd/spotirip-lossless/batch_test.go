@@ -3,84 +3,224 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/devgianlu/go-librespot/spclient"
+	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
+	metadatapb "github.com/devgianlu/go-librespot/proto/spotify/metadata"
+	streamingpb "github.com/devgianlu/go-librespot/proto/spotify/streaming"
 )
 
-func TestRateLimitCooldownGrowsAndIsCapped(t *testing.T) {
-	first := rateLimitCooldown(1, 0)
-	if first < 54*time.Second || first > 66*time.Second {
-		t.Fatalf("round 1 cooldown = %v, want about one minute", first)
+func quietStatus(t *testing.T) {
+	t.Helper()
+	out, errOut := status.out, status.errOut
+	status.out, status.errOut = io.Discard, io.Discard
+	t.Cleanup(func() { status.out, status.errOut = out, errOut })
+}
+
+func TestNeedsPause(t *testing.T) {
+	for _, err := range []error{errBothMethodsFailed, errLosslessUnavailable, errRateLimited} {
+		if !needsPause(err) {
+			t.Fatalf("%v must trigger the retry pause", err)
+		}
 	}
-	third := rateLimitCooldown(3, 0)
-	if third < 216*time.Second || third > 264*time.Second {
-		t.Fatalf("round 3 cooldown = %v, want about four minutes", third)
+	if needsPause(errAllFormatsRefused) {
+		t.Fatal("a plain refusal must not trigger the retry pause")
 	}
-	capped := rateLimitCooldown(9, 0)
-	if capped < 9*time.Minute || capped > 11*time.Minute {
-		t.Fatalf("round 9 cooldown = %v, want about ten minutes", capped)
+	if needsPause(errors.New("network down")) {
+		t.Fatal("an unrelated error must not trigger the retry pause")
 	}
 }
 
-func TestRateLimitCooldownHonoursRetryAfter(t *testing.T) {
-	got := rateLimitCooldown(1, 5*time.Minute)
-	if got < 270*time.Second || got > 330*time.Second {
-		t.Fatalf("cooldown = %v, want about five minutes", got)
+func TestPauseReason(t *testing.T) {
+	if got := pauseReason(errLosslessUnavailable); !strings.Contains(got, "Lossless") {
+		t.Fatalf("reason = %q, want the Lossless wording", got)
 	}
-	capped := rateLimitCooldown(1, time.Hour)
-	if capped < 810*time.Second || capped > 990*time.Second {
-		t.Fatalf("cooldown = %v, want about fifteen minutes", capped)
+	if got := pauseReason(errBothMethodsFailed); !strings.Contains(got, "rate limited") {
+		t.Fatalf("reason = %q, want the rate limit wording", got)
 	}
 }
 
-func TestThrottleGateWaitsAfterTrip(t *testing.T) {
-	gate := &throttleGate{}
-	if err := gate.wait(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestBatchControlPausesOnceThenStops(t *testing.T) {
+	quietStatus(t)
+	previous := retryPause
+	retryPause = 10 * time.Millisecond
+	t.Cleanup(func() { retryPause = previous })
+	control := &batchControl{}
+	retry, err := control.pause(context.Background(), "reason")
+	if err != nil || !retry {
+		t.Fatalf("first pause: retry=%v err=%v", retry, err)
 	}
-	gate.trip(60 * time.Millisecond)
+	if control.halted() {
+		t.Fatal("the first pause must not stop the batch")
+	}
+	retry, err = control.pause(context.Background(), "reason")
+	if err != nil || retry {
+		t.Fatalf("second pause: retry=%v err=%v", retry, err)
+	}
+	if !control.halted() {
+		t.Fatal("the second pause must stop the batch")
+	}
+}
+
+func TestBatchControlPauseAfterStopDoesNotWait(t *testing.T) {
+	quietStatus(t)
+	previous := retryPause
+	retryPause = time.Hour
+	t.Cleanup(func() { retryPause = previous })
+	control := &batchControl{}
+	control.stop()
 	start := time.Now()
-	if err := gate.wait(context.Background()); err != nil {
+	retry, err := control.pause(context.Background(), "reason")
+	if err != nil || retry {
+		t.Fatalf("retry=%v err=%v", retry, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("a stopped batch waited %v", elapsed)
+	}
+}
+
+func TestBatchControlWaitHonoursThePause(t *testing.T) {
+	control := &batchControl{}
+	control.until = time.Now().Add(60 * time.Millisecond)
+	start := time.Now()
+	if err := control.wait(context.Background()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
-		t.Fatalf("waited %v, want at least the tripped delay", elapsed)
+		t.Fatalf("waited %v, want the pause", elapsed)
 	}
 }
 
-func TestThrottleGateKeepsTheLongestDelay(t *testing.T) {
-	gate := &throttleGate{}
-	gate.trip(time.Hour)
-	gate.trip(time.Millisecond)
-	gate.mu.Lock()
-	until := gate.until
-	gate.mu.Unlock()
-	if remaining := time.Until(until); remaining < 30*time.Minute {
-		t.Fatalf("remaining = %v, want the longer delay to win", remaining)
-	}
-}
-
-func TestThrottleGateStopsWithContext(t *testing.T) {
-	gate := &throttleGate{}
-	gate.trip(time.Hour)
+func TestBatchControlWaitStopsWithContext(t *testing.T) {
+	control := &batchControl{}
+	control.until = time.Now().Add(time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := gate.wait(ctx); !errors.Is(err, context.Canceled) {
+	if err := control.wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
 
-func TestRateLimitDelayReadsRetryAfter(t *testing.T) {
-	err := fmt.Errorf("%w: %w", errRateLimited, &spclient.PlayPlayStatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: 33 * time.Second})
-	if got := rateLimitDelay(err); got != 33*time.Second {
-		t.Fatalf("delay = %v, want 33s", got)
+func TestNextBestIsAskedOnce(t *testing.T) {
+	resetNextBest()
+	t.Cleanup(resetNextBest)
+	previous := promptNextBestFn
+	calls := 0
+	promptNextBestFn = func(string) bool { calls++; return true }
+	t.Cleanup(func() { promptNextBestFn = previous })
+	if !askNextBest("Ogg Vorbis 320") {
+		t.Fatal("the answer must be accepted")
 	}
-	if got := rateLimitDelay(errors.New("network down")); got != 0 {
-		t.Fatalf("delay = %v, want 0", got)
+	if !askNextBest("Ogg Vorbis 320") {
+		t.Fatal("the stored answer must be reused")
+	}
+	if calls != 1 {
+		t.Fatalf("prompted %d times, want 1", calls)
+	}
+}
+
+func TestNextBestDeclinedIsRemembered(t *testing.T) {
+	resetNextBest()
+	t.Cleanup(resetNextBest)
+	previous := promptNextBestFn
+	calls := 0
+	promptNextBestFn = func(string) bool { calls++; return false }
+	t.Cleanup(func() { promptNextBestFn = previous })
+	if askNextBest("Ogg Vorbis 320") {
+		t.Fatal("the answer must be declined")
+	}
+	if askNextBest("Ogg Vorbis 320") {
+		t.Fatal("the stored answer must be reused")
+	}
+	if calls != 1 {
+		t.Fatalf("prompted %d times, want 1", calls)
+	}
+}
+
+func TestParseNextBestAnswer(t *testing.T) {
+	for input, want := range map[string]bool{
+		"1": true, "y": true, "YES": true, "ja": true,
+		"2": false, "n": false, "no": false, "": false,
+	} {
+		got, ok := parseNextBestAnswer(input)
+		if !ok || got != want {
+			t.Fatalf("%q = %v/%v, want %v/true", input, got, ok, want)
+		}
+	}
+	if _, ok := parseNextBestAnswer("vielleicht"); ok {
+		t.Fatal("an unknown answer must not be accepted")
+	}
+}
+
+func TestNextBestCandidatesSkipFLAC(t *testing.T) {
+	files := []*audiofilespb.ExtendedAudioFile{
+		candidate(metadatapb.AudioFile_FLAC_FLAC_24BIT),
+		candidate(metadatapb.AudioFile_OGG_VORBIS_320),
+		candidate(metadatapb.AudioFile_OGG_VORBIS_160),
+	}
+	got := formats(nextBestCandidates(files))
+	want := []metadatapb.AudioFile_Format{metadatapb.AudioFile_OGG_VORBIS_320, metadatapb.AudioFile_OGG_VORBIS_160}
+	if len(got) != len(want) {
+		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("candidates = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestLosslessRegionListed(t *testing.T) {
+	for code, want := range map[string]bool{"EG": true, "DE": false, "": false} {
+		status.marketMu.Lock()
+		status.market = ""
+		status.marketMu.Unlock()
+		status.setMarket(code)
+		if got := status.losslessRegionListed(); got != want {
+			t.Fatalf("market %q: listed = %v, want %v", code, got, want)
+		}
+	}
+}
+
+func TestMarketAwaitReturnsWhenSignalled(t *testing.T) {
+	market.reset()
+	t.Cleanup(market.reset)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		market.signal()
+	}()
+	start := time.Now()
+	market.await(2 * time.Second)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("await took %v, want the signal", elapsed)
+	}
+}
+
+func TestMarketAwaitWaitsOnlyOnce(t *testing.T) {
+	market.reset()
+	t.Cleanup(market.reset)
+	start := time.Now()
+	market.await(60 * time.Millisecond)
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("first await took %v, want the timeout", elapsed)
+	}
+	start = time.Now()
+	market.await(5 * time.Second)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("second await took %v, want no wait", elapsed)
+	}
+}
+
+func TestOtherInteractivity(t *testing.T) {
+	if got := otherInteractivity(streamingpb.Interactivity_DOWNLOAD); got != streamingpb.Interactivity_INTERACTIVE {
+		t.Fatalf("other = %v, want INTERACTIVE", got)
+	}
+	if got := otherInteractivity(streamingpb.Interactivity_INTERACTIVE); got != streamingpb.Interactivity_DOWNLOAD {
+		t.Fatalf("other = %v, want DOWNLOAD", got)
 	}
 }
 

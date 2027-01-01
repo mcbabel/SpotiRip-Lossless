@@ -55,6 +55,12 @@ func (r *reporter) noLossless(reason string) {
 	r.warning(reason + " " + hint)
 }
 
+func (r *reporter) losslessRegionListed() bool {
+	r.marketMu.Lock()
+	defer r.marketMu.Unlock()
+	return command.LosslessLimitedMarket(r.market)
+}
+
 func (r *reporter) batch(c command.Counts) {
 	if !r.structured && c.Remaining() != 0 && c.Completed+c.Failed > 0 && (c.Completed+c.Failed)%max(1, c.Total/100) != 0 {
 		return
@@ -65,6 +71,8 @@ func (r *reporter) batch(c command.Counts) {
 func problemText(err error) string {
 	var network net.Error
 	switch {
+	case errors.Is(err, errTryLater):
+		return "Spotify still limits or declines this account. Please try again in 30 minutes. Completed files are kept."
 	case errors.Is(err, errRateLimited):
 		return command.RateHint
 	case errors.Is(err, errEpisodeQuality):

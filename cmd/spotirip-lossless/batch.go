@@ -27,46 +27,75 @@ var errSource = errors.New("invalid or empty source")
 
 var errNotStarted = errors.New("not started")
 
-const maxRateLimitRounds = 5
+// retryPause is the single wait before both license methods are tested again.
+var retryPause = 5 * time.Minute
 
-func rateLimitCooldown(round int, retryAfter time.Duration) time.Duration {
-	cooldown := time.Minute
-	for attempt := 1; attempt < round; attempt++ {
-		cooldown *= 2
-	}
-	if cooldown > 10*time.Minute {
-		cooldown = 10 * time.Minute
-	}
-	if retryAfter > cooldown {
-		cooldown = retryAfter
-	}
-	if cooldown > 15*time.Minute {
-		cooldown = 15 * time.Minute
-	}
-	return jitterAround(cooldown, cooldown/10)
+var errTryLater = errors.New("please try again in 30 minutes")
+
+const stopMessage = "Still not working with both license methods. Please try again in 30 minutes. Completed files are kept."
+
+func needsPause(err error) bool {
+	return errors.Is(err, errBothMethodsFailed) || errors.Is(err, errLosslessUnavailable) || errors.Is(err, errRateLimited)
 }
 
-type throttleGate struct {
-	mu    sync.Mutex
-	until time.Time
-}
-
-func (g *throttleGate) trip(delay time.Duration) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if until := time.Now().Add(delay); until.After(g.until) {
-		g.until = until
+func pauseReason(err error) string {
+	if errors.Is(err, errLosslessUnavailable) {
+		return "Spotify still declines Lossless for this account."
 	}
+	return "Both license methods are rate limited."
 }
 
-func (g *throttleGate) wait(ctx context.Context) error {
-	g.mu.Lock()
-	until := g.until
-	g.mu.Unlock()
+type batchControl struct {
+	mu      sync.Mutex
+	paused  bool
+	stopped bool
+	until   time.Time
+}
+
+func (c *batchControl) halted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopped
+}
+
+func (c *batchControl) wait(ctx context.Context) error {
+	c.mu.Lock()
+	until := c.until
+	c.mu.Unlock()
 	if delay := time.Until(until); delay > 0 {
 		return waitFor(ctx, delay)
 	}
 	return nil
+}
+
+// pause waits once per run and reports whether the caller may test again.
+func (c *batchControl) pause(ctx context.Context, reason string) (bool, error) {
+	c.mu.Lock()
+	switch {
+	case c.stopped:
+		c.mu.Unlock()
+		return false, nil
+	case c.paused:
+		c.stopped = true
+		c.mu.Unlock()
+		status.println(stopMessage)
+		return false, nil
+	}
+	c.paused = true
+	c.until = time.Now().Add(retryPause)
+	c.mu.Unlock()
+	status.println(reason)
+	status.printf("Waiting %s, then testing both license methods again.\n", formatWait(retryPause))
+	if err := waitFor(ctx, retryPause); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (c *batchControl) stop() {
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
 }
 
 type batchPacer struct {
@@ -82,7 +111,7 @@ func (p *batchPacer) next(ctx context.Context) error {
 	return waitForPacing(ctx, index)
 }
 
-func downloadJobs(ctx context.Context, options cliOptions, jobs []cliOptions, workers int, gate *throttleGate, pacer *batchPacer) []batchResult {
+func downloadJobs(ctx context.Context, options cliOptions, jobs []cliOptions, workers int, control *batchControl, pacer *batchPacer) []batchResult {
 	queue := make(chan cliOptions)
 	results := make(chan batchResult, len(jobs))
 	var workersWG sync.WaitGroup
@@ -99,7 +128,11 @@ func downloadJobs(ctx context.Context, options cliOptions, jobs []cliOptions, wo
 				}
 			}()
 			for jobOptions := range queue {
-				if err := gate.wait(ctx); err != nil {
+				if control.halted() {
+					results <- batchResult{link: jobOptions.Link, err: errNotStarted}
+					continue
+				}
+				if err := control.wait(ctx); err != nil {
 					results <- batchResult{link: jobOptions.Link, err: err}
 					continue
 				}
@@ -116,6 +149,27 @@ func downloadJobs(ctx context.Context, options cliOptions, jobs []cliOptions, wo
 				}
 				var saved mediaPaths
 				err := download(ctx, ctx, jobOptions, sess, client, &saved)
+				if err != nil && needsPause(err) {
+					if control.halted() {
+						err = errNotStarted
+					} else {
+						retry, pauseErr := control.pause(ctx, pauseReason(err))
+						switch {
+						case pauseErr != nil:
+							err = pauseErr
+						case !retry:
+							err = fmt.Errorf("%w: %w", errTryLater, err)
+						default:
+							saved = mediaPaths{}
+							err = download(ctx, ctx, jobOptions, sess, client, &saved)
+							if err != nil && needsPause(err) {
+								control.stop()
+								status.println(stopMessage)
+								err = fmt.Errorf("%w: %w", errTryLater, err)
+							}
+						}
+					}
+				}
 				// A combined request may have needed only the video. Keep its existing audio entry.
 				results <- batchResult{link: jobOptions.Link, path: saved.playlistPath(jobOptions.VideoOnly), err: err}
 			}
@@ -352,56 +406,21 @@ func run(ctx context.Context, options cliOptions) error {
 	if workers < 1 || workers > command.MaxWorkers {
 		return fmt.Errorf("--concurrent must be between 1 and %d", command.MaxWorkers)
 	}
-	jobsByLink := make(map[string]cliOptions, len(pending))
-	for _, job := range pending {
-		jobsByLink[job.Link] = job
-	}
-	gate := &throttleGate{}
+	control := &batchControl{}
 	pacer := &batchPacer{}
 	var failures []error
-	explained := false
-	for round := 1; round <= maxRateLimitRounds && len(pending) > 0; round++ {
-		var deferred []cliOptions
-		for _, result := range downloadJobs(ctx, options, pending, workers, gate, pacer) {
-			if result.path != "" {
-				paths[result.link] = result.path
-			}
-			if errors.Is(result.err, errRateLimited) {
-				if job, ok := jobsByLink[result.link]; ok {
-					deferred = append(deferred, job)
-				}
-				gate.trip(rateLimitCooldown(round, rateLimitDelay(result.err)))
-				if !explained {
-					explained = true
-					status.println("Spotify is rate limiting this account (HTTP 429).")
-					status.println("The limit counts for the whole account and for both license types, so no method can skip it.")
-					status.println("Throttled tracks are retried automatically after a pause; the batch keeps running.")
-				}
-				continue
-			}
-			addResult(&counts, result.err)
-			status.batch(counts)
-			if result.err != nil && !errors.Is(result.err, errDuplicate) {
-				failures = append(failures, fmt.Errorf("%s: %w", result.link, result.err))
-			}
+	for _, result := range downloadJobs(ctx, options, pending, workers, control, pacer) {
+		if result.path != "" {
+			paths[result.link] = result.path
 		}
-		if len(deferred) == 0 {
-			pending = nil
-			break
+		if errors.Is(result.err, errNotStarted) {
+			continue
 		}
-		pending = deferred
-		if round < maxRateLimitRounds {
-			status.printf("Retrying %d throttled track(s), round %d of %d\n", len(pending), round+1, maxRateLimitRounds)
+		addResult(&counts, result.err)
+		status.batch(counts)
+		if result.err != nil && !errors.Is(result.err, errDuplicate) {
+			failures = append(failures, fmt.Errorf("%s: %w", result.link, result.err))
 		}
-	}
-	if len(pending) > 0 {
-		links := make([]string, 0, len(pending))
-		for _, job := range pending {
-			addResult(&counts, errRateLimited)
-			status.batch(counts)
-			links = append(links, job.Link)
-		}
-		failures = append(failures, fmt.Errorf("%w; %d track(s) were not downloaded, wait a few minutes and run the same command again, completed files are kept:\n%s", errRateLimited, len(links), strings.Join(links, "\n")))
 	}
 	status.summary(counts.Completed, counts.Failed, counts.Remaining())
 	if playlist != nil {

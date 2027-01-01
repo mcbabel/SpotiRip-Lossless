@@ -29,6 +29,12 @@ func AccountMarket(raw string) string {
 	return code
 }
 
+// LosslessLimitedMarket reports whether the project lists the account country
+// as a market where Spotify Lossless is unavailable.
+func LosslessLimitedMarket(code string) bool {
+	return code != "" && slices.Contains(limitedLosslessMarkets, code)
+}
+
 // LosslessRegionWarning is only relevant after a failed FLAC offer.
 // Missing or unknown codes cannot support a country-specific explanation.
 func LosslessRegionWarning(code string) string {

@@ -96,8 +96,12 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 	if kind == "track" && options.wantsLossless() && len(audioFiles) > 0 && len(audioCandidates(audioFiles, "flac")) == 0 {
 		status.noLossless("Spotify offered no FLAC for this track.")
 	}
+	explicitLossless := kind == "track" && !options.SelectFormat && options.AudioQuality == "flac"
 	candidates := audioCandidates(audioFiles, quality)
-	if len(candidates) == 0 {
+	if explicitLossless {
+		candidates = audioCandidates(audioFiles, "flac")
+	}
+	if len(candidates) == 0 && !explicitLossless {
 		if kind == "episode" {
 			return fmt.Errorf("no supported podcast audio format is available; supported formats: OGG Vorbis 96/160/320 and AAC 24")
 		}
@@ -111,11 +115,51 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 		}
 		start = chosen
 	}
-	allowFallback := !options.SelectFormat && (quality == "" || quality == "best")
-	choice, err := pickCandidate(candidates, start, allowFallback, func(file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
+	allowFallback := !options.SelectFormat && (quality == "" || quality == "best") && !explicitLossless
+	try := func(file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
 		return acquireLicense(licenseCtx, sp, file)
-	})
+	}
+	var choice candidateChoice
+	var err error
+	losslessDeclined := false
+	if len(candidates) == 0 {
+		losslessDeclined = true
+		err = errLosslessMissing
+	} else {
+		choice, err = pickCandidate(candidates, start, allowFallback, try)
+		if err != nil && explicitLossless && !errors.Is(err, errBothMethodsFailed) &&
+			(isLicenseRefused(err) || errors.Is(err, errRequestedFormatRefused) || errors.Is(err, errAllFormatsRefused)) {
+			losslessDeclined = true
+		}
+	}
+	if losslessDeclined {
+		market.await(marketAwait)
+		if !status.losslessRegionListed() {
+			return fmt.Errorf("%w: %w", errLosslessUnavailable, err)
+		}
+		status.noLossless("Spotify declined FLAC for this track.")
+		next := nextBestCandidates(audioFiles)
+		if len(next) == 0 {
+			return fmt.Errorf("%w: no other supported format is available for this track", errQuality)
+		}
+		if !askNextBest(audioDescription(next[0])) {
+			return fmt.Errorf("%w: Lossless is unavailable in this country and the next best format was not used", errQuality)
+		}
+		candidates = next
+		start = 0
+		allowFallback = true
+		choice, err = pickCandidate(candidates, start, allowFallback, try)
+		if err != nil {
+			if errors.Is(err, errBothMethodsFailed) {
+				return err
+			}
+			return fmt.Errorf("%w: %w", errTryLater, err)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, errBothMethodsFailed) {
+			return err
+		}
 		if isRateLimited(err) {
 			options.debug.Printf("rate_limited kind=%s id=%s", kind, id)
 		}

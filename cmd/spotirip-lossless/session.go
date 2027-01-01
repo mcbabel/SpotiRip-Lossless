@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync"
+	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
 	"github.com/devgianlu/go-librespot/ap"
@@ -62,6 +64,7 @@ func openSession(ctx context.Context, options cliOptions) (*session.Session, *ht
 	if options.wantsLossless() && sess.Accesspoint() != nil {
 		packets := sess.Accesspoint().Receive(ap.PacketTypeCountryCode)
 		go func() {
+			defer market.signal()
 			for {
 				select {
 				case packet, ok := <-packets:
@@ -69,14 +72,65 @@ func openSession(ctx context.Context, options cliOptions) (*session.Session, *ht
 						return
 					}
 					status.setMarket(string(packet.Payload))
+					return
 				case <-ctx.Done():
 					return
 				}
 			}
 		}()
+	} else {
+		market.signal()
 	}
 	options.debug.Printf("session_authenticated")
 	return sess, client, nil
+}
+
+// marketAwait bounds the wait for the country code at a decision point.
+const marketAwait = 8 * time.Second
+
+// marketSignal lets a decision point wait for the country code Spotify pushes
+// shortly after the login.
+type marketSignal struct {
+	mu     sync.Mutex
+	ready  chan struct{}
+	done   bool
+	waited bool
+}
+
+var market = marketSignal{ready: make(chan struct{})}
+
+func (m *marketSignal) signal() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.done {
+		return
+	}
+	m.done = true
+	close(m.ready)
+}
+
+// await waits once per run for the country code.
+func (m *marketSignal) await(timeout time.Duration) {
+	m.mu.Lock()
+	ready := m.ready
+	waited := m.waited
+	m.waited = true
+	m.mu.Unlock()
+	if waited {
+		return
+	}
+	select {
+	case <-ready:
+	case <-time.After(timeout):
+	}
+}
+
+func (m *marketSignal) reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ready = make(chan struct{})
+	m.done = false
+	m.waited = false
 }
 
 type credentials struct {

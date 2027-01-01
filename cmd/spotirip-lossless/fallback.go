@@ -27,6 +27,8 @@ var errAllFormatsRefused = errors.New("Spotify refused the license for every ava
 
 var errRequestedFormatRefused = errors.New("the requested format was refused")
 
+var errBothMethodsFailed = errors.New("both license methods failed")
+
 func supportedAudioFormat(format metadatapb.AudioFile_Format) bool {
 	switch format {
 	case metadatapb.AudioFile_FLAC_FLAC, metadatapb.AudioFile_FLAC_FLAC_24BIT,
@@ -126,14 +128,6 @@ func isRateLimited(err error) bool {
 	return licenseStatus(err) == http.StatusTooManyRequests
 }
 
-func rateLimitDelay(err error) time.Duration {
-	var status *spclient.PlayPlayStatusError
-	if errors.As(err, &status) {
-		return status.RetryAfter
-	}
-	return 0
-}
-
 func licenseRetryable(err error) bool {
 	switch licenseStatus(err) {
 	case 0:
@@ -217,36 +211,14 @@ func useStreamingLicense(message string) {
 	}
 }
 
-func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
-	if isClearAudioFormat(file.GetFormat()) {
-		return nil, nil
+func otherInteractivity(mode streamingpb.Interactivity) streamingpb.Interactivity {
+	if mode == streamingpb.Interactivity_DOWNLOAD {
+		return streamingpb.Interactivity_INTERACTIVE
 	}
-	metadata, err := spotifyclean.ReadClientMetadata()
-	if err != nil {
-		return nil, fmt.Errorf("client metadata: %w", err)
-	}
-	sp.SetAppVersion(metadata.AppVersion)
-	sp.SetPlayPlayClientHeaders(playPlayClientID, clientTimeZone(), clientLanguage())
-	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
-	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD {
-		if isRateLimited(err) {
-			useStreamingLicense("Spotify is rate limiting this account; switching to the streaming license")
-			return nil, err
-		}
-		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
-		if err == nil {
-			useStreamingLicense("Download license unavailable; using the streaming license instead")
-		}
-	}
-	if err != nil && licenseRetryable(err) {
-		if waitErr := waitFor(ctx, jitterAround(3*time.Second, time.Second)); waitErr != nil {
-			return nil, waitErr
-		}
-		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
-	}
-	if err != nil {
-		return nil, err
-	}
+	return streamingpb.Interactivity_DOWNLOAD
+}
+
+func newEngine(license *streamingpb.PlayPlayLicenseResponse) (*spotifyclean.Engine, error) {
 	engine, err := spotifyclean.New()
 	if err != nil {
 		return nil, err
@@ -261,6 +233,46 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 		return nil, err
 	}
 	return engine, nil
+}
+
+func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
+	if isClearAudioFormat(file.GetFormat()) {
+		return nil, nil
+	}
+	metadata, err := spotifyclean.ReadClientMetadata()
+	if err != nil {
+		return nil, fmt.Errorf("client metadata: %w", err)
+	}
+	sp.SetAppVersion(metadata.AppVersion)
+	sp.SetPlayPlayClientHeaders(playPlayClientID, clientTimeZone(), clientLanguage())
+	mode := licenseInteractivity()
+	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, mode)
+	if err != nil && isRateLimited(err) {
+		status.println("Spotify rate limited this account. Testing the other license method.")
+		other := otherInteractivity(mode)
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, other)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errBothMethodsFailed, err)
+		}
+		streamingLicense.Store(other == streamingpb.Interactivity_INTERACTIVE)
+		return newEngine(license)
+	}
+	if err != nil && mode == streamingpb.Interactivity_DOWNLOAD {
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
+		if err == nil {
+			useStreamingLicense("Download license unavailable; using the streaming license instead")
+		}
+	}
+	if err != nil && licenseRetryable(err) {
+		if waitErr := waitFor(ctx, jitterAround(3*time.Second, time.Second)); waitErr != nil {
+			return nil, waitErr
+		}
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(license)
 }
 
 type candidateChoice struct {
