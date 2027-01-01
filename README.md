@@ -4,7 +4,7 @@ Save Spotify tracks, playlists, podcast episodes and videos on **Linux or Window
 
 **Want FLAC?** [Check Spotify Lossless availability by country](docs/LOSSLESS.md) before installing. Other formats such as Ogg Vorbis may still be available in listed countries.
 
-[**Download for Linux**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-linux-amd64.tar.gz) · [**Download for Windows**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest) · [CLI reference](docs/CLI.md#options) · [Build from source](docs/BUILD.md)
+[**Download for Linux**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-linux-amd64.tar.gz) · [**Download for Windows**](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest) · [CLI reference](docs/CLI.md#options) · [Build from source](docs/BUILD.md) · [Sponsor MCbabel](https://github.com/sponsors/mcbabel)
 
 ![SpotiRip Lossless interactive start screen](assets/terminal.png)
 
@@ -82,13 +82,11 @@ Activity counts distinct items once. Repeated entries keep their playlist positi
 
 </details>
 
-## Donations and future development
+## Support SpotiRip
 
-When Spotify changes break SpotiRip Lossless, restoring compatibility requires substantial analysis, development, and testing. These maintenance updates are only financially viable through donations. If you rely on the project, I would greatly appreciate your support.
+If SpotiRip saves you time, you can [sponsor me on GitHub](https://github.com/sponsors/mcbabel) with a one-time tip or a monthly contribution. Your support gives me time to investigate bug reports and test releases on Linux and Windows.
 
-A free website for downloading Spotify songs with your own Spotify account is also planned. Donations will help fund its development, hosting, and ongoing maintenance.
-
-[Support SpotiRip Lossless through GitHub Sponsors](https://github.com/sponsors/mcbabel)
+[Reporting a bug](https://github.com/mcbabel/SpotiRip-Lossless/issues/new/choose) or [contributing a fix](CONTRIBUTING.md) helps too.
 
 ## License and notices
 
