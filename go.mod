@@ -3,7 +3,6 @@ module github.com/mcbabel/SpotiRip-Lossless
 go 1.27
 
 require (
-	github.com/Eyevinn/mp4ff v0.65.0
 	github.com/devgianlu/go-librespot v0.10.7
 	github.com/gdamore/tcell/v2 v2.9.0
 	github.com/iyear/gowidevine v0.1.3
@@ -13,6 +12,7 @@ require (
 )
 
 require (
+	github.com/Eyevinn/mp4ff v0.65.0 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/chmike/cmac-go v1.1.0 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
