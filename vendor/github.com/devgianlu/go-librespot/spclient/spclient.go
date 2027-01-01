@@ -45,6 +45,7 @@ func isRetryableHTTPStatus(status int) bool {
 type PlayPlayStatusError struct {
 	StatusCode int
 	Body       string
+	RetryAfter time.Duration
 }
 
 func (e *PlayPlayStatusError) Error() string {
@@ -803,7 +804,11 @@ func (c *Spclient) playPlayRequest(ctx context.Context, fileId []byte, reqProto 
 
 	if resp.StatusCode != 200 {
 		errorBody, _ := io.ReadAll(resp.Body)
-		return nil, &PlayPlayStatusError{StatusCode: resp.StatusCode, Body: string(errorBody)}
+		return nil, &PlayPlayStatusError{
+			StatusCode: resp.StatusCode,
+			Body:       string(errorBody),
+			RetryAfter: retryAfterDelay(resp.Header.Get("Retry-After"), time.Now()),
+		}
 	}
 
 	respBytes, err := io.ReadAll(resp.Body)

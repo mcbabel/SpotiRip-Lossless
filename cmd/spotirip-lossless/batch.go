@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
@@ -26,6 +26,115 @@ type batchResult struct {
 var errSource = errors.New("invalid or empty source")
 
 var errNotStarted = errors.New("not started")
+
+const maxRateLimitRounds = 5
+
+func rateLimitCooldown(round int, retryAfter time.Duration) time.Duration {
+	cooldown := time.Minute
+	for attempt := 1; attempt < round; attempt++ {
+		cooldown *= 2
+	}
+	if cooldown > 10*time.Minute {
+		cooldown = 10 * time.Minute
+	}
+	if retryAfter > cooldown {
+		cooldown = retryAfter
+	}
+	if cooldown > 15*time.Minute {
+		cooldown = 15 * time.Minute
+	}
+	return jitterAround(cooldown, cooldown/10)
+}
+
+type throttleGate struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+func (g *throttleGate) trip(delay time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until := time.Now().Add(delay); until.After(g.until) {
+		g.until = until
+	}
+}
+
+func (g *throttleGate) wait(ctx context.Context) error {
+	g.mu.Lock()
+	until := g.until
+	g.mu.Unlock()
+	if delay := time.Until(until); delay > 0 {
+		return waitFor(ctx, delay)
+	}
+	return nil
+}
+
+type batchPacer struct {
+	mu      sync.Mutex
+	started int
+}
+
+func (p *batchPacer) next(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	index := p.started
+	p.started++
+	return waitForPacing(ctx, index)
+}
+
+func downloadJobs(ctx context.Context, options cliOptions, jobs []cliOptions, workers int, gate *throttleGate, pacer *batchPacer) []batchResult {
+	queue := make(chan cliOptions)
+	results := make(chan batchResult, len(jobs))
+	var workersWG sync.WaitGroup
+	workersWG.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer workersWG.Done()
+			var sess *session.Session
+			var client *http.Client
+			var sessionErr error
+			defer func() {
+				if sess != nil {
+					sess.Close()
+				}
+			}()
+			for jobOptions := range queue {
+				if err := gate.wait(ctx); err != nil {
+					results <- batchResult{link: jobOptions.Link, err: err}
+					continue
+				}
+				if err := pacer.next(ctx); err != nil {
+					results <- batchResult{link: jobOptions.Link, err: err}
+					continue
+				}
+				if sess == nil && sessionErr == nil {
+					sess, client, sessionErr = openSession(ctx, options)
+				}
+				if sessionErr != nil {
+					results <- batchResult{link: jobOptions.Link, err: sessionErr}
+					continue
+				}
+				var saved mediaPaths
+				err := download(ctx, ctx, jobOptions, sess, client, &saved)
+				// A combined request may have needed only the video. Keep its existing audio entry.
+				results <- batchResult{link: jobOptions.Link, path: saved.playlistPath(jobOptions.VideoOnly), err: err}
+			}
+		}()
+	}
+	go func() {
+		for _, job := range jobs {
+			queue <- job
+		}
+		close(queue)
+	}()
+	workersWG.Wait()
+	close(results)
+	collected := make([]batchResult, 0, len(jobs))
+	for result := range results {
+		collected = append(collected, result)
+	}
+	return collected
+}
 
 type playlistInfo struct {
 	name     string
@@ -243,94 +352,56 @@ func run(ctx context.Context, options cliOptions) error {
 	if workers < 1 || workers > command.MaxWorkers {
 		return fmt.Errorf("--concurrent must be between 1 and %d", command.MaxWorkers)
 	}
-	licenseCtx, cancelLicenses := context.WithCancel(ctx)
-	defer cancelLicenses()
-	var rateLimited atomic.Bool
-	var pacingMu sync.Mutex
-	var started int
-	jobs := make(chan cliOptions)
-	results := make(chan batchResult, workers)
-	var workersWG sync.WaitGroup
-	workersWG.Add(workers)
-	for i := 0; i < workers; i++ {
-		go func() {
-			defer workersWG.Done()
-			var sess *session.Session
-			var client *http.Client
-			var sessionErr error
-			defer func() {
-				if sess != nil {
-					sess.Close()
-				}
-			}()
-			for jobOptions := range jobs {
-				link := jobOptions.Link
-				if rateLimited.Load() {
-					results <- batchResult{link: link, err: errNotStarted}
-					continue
-				}
-				pacingMu.Lock()
-				index := started
-				started++
-				pacingErr := waitForPacing(ctx, index)
-				limited := rateLimited.Load()
-				pacingMu.Unlock()
-				if pacingErr != nil {
-					results <- batchResult{link: link, err: pacingErr}
-					continue
-				}
-				if limited {
-					results <- batchResult{link: link, err: errNotStarted}
-					continue
-				}
-				if sess == nil && sessionErr == nil {
-					sess, client, sessionErr = openSession(ctx, options)
-				}
-				if sessionErr != nil {
-					results <- batchResult{link: link, err: sessionErr}
-					continue
-				}
-				var saved mediaPaths
-				err := download(ctx, licenseCtx, jobOptions, sess, client, &saved)
-				if err != nil {
-					if errors.Is(err, errRateLimited) {
-						rateLimited.Store(true)
-						cancelLicenses()
-					} else if rateLimited.Load() {
-						err = errNotStarted
-					}
-				}
-				// A combined request may have needed only the video. Keep its existing audio entry.
-				results <- batchResult{link: link, path: saved.playlistPath(options.VideoOnly), err: err}
-			}
-		}()
+	jobsByLink := make(map[string]cliOptions, len(pending))
+	for _, job := range pending {
+		jobsByLink[job.Link] = job
 	}
-	go func() {
-		for _, job := range pending {
-			if rateLimited.Load() {
-				break
-			}
-			jobs <- job
-		}
-		close(jobs)
-	}()
-	go func() {
-		workersWG.Wait()
-		close(results)
-	}()
+	gate := &throttleGate{}
+	pacer := &batchPacer{}
 	var failures []error
-	for result := range results {
-		if result.path != "" {
-			paths[result.link] = result.path
+	explained := false
+	for round := 1; round <= maxRateLimitRounds && len(pending) > 0; round++ {
+		var deferred []cliOptions
+		for _, result := range downloadJobs(ctx, options, pending, workers, gate, pacer) {
+			if result.path != "" {
+				paths[result.link] = result.path
+			}
+			if errors.Is(result.err, errRateLimited) {
+				if job, ok := jobsByLink[result.link]; ok {
+					deferred = append(deferred, job)
+				}
+				gate.trip(rateLimitCooldown(round, rateLimitDelay(result.err)))
+				if !explained {
+					explained = true
+					status.println("Spotify is rate limiting this account (HTTP 429).")
+					status.println("The limit counts for the whole account and for both license types, so no method can skip it.")
+					status.println("Throttled tracks are retried automatically after a pause; the batch keeps running.")
+				}
+				continue
+			}
+			addResult(&counts, result.err)
+			status.batch(counts)
+			if result.err != nil && !errors.Is(result.err, errDuplicate) {
+				failures = append(failures, fmt.Errorf("%s: %w", result.link, result.err))
+			}
 		}
-		if errors.Is(result.err, errNotStarted) {
-			continue
+		if len(deferred) == 0 {
+			pending = nil
+			break
 		}
-		addResult(&counts, result.err)
-		status.batch(counts)
-		if result.err != nil && !errors.Is(result.err, errDuplicate) {
-			failures = append(failures, fmt.Errorf("%s: %w", result.link, result.err))
+		pending = deferred
+		if round < maxRateLimitRounds {
+			status.printf("Retrying %d throttled track(s), round %d of %d\n", len(pending), round+1, maxRateLimitRounds)
 		}
+	}
+	if len(pending) > 0 {
+		links := make([]string, 0, len(pending))
+		for _, job := range pending {
+			addResult(&counts, errRateLimited)
+			status.batch(counts)
+			links = append(links, job.Link)
+		}
+		failures = append(failures, fmt.Errorf("%w; %d track(s) were not downloaded, wait a few minutes and run the same command again, completed files are kept:\n%s", errRateLimited, len(links), strings.Join(links, "\n")))
 	}
 	status.summary(counts.Completed, counts.Failed, counts.Remaining())
 	if playlist != nil {

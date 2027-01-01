@@ -126,6 +126,25 @@ func isRateLimited(err error) bool {
 	return licenseStatus(err) == http.StatusTooManyRequests
 }
 
+func rateLimitDelay(err error) time.Duration {
+	var status *spclient.PlayPlayStatusError
+	if errors.As(err, &status) {
+		return status.RetryAfter
+	}
+	return 0
+}
+
+func licenseRetryable(err error) bool {
+	switch licenseStatus(err) {
+	case 0:
+		return true
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 type licenseFunc func(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error)
 
 var acquireLicense licenseFunc = playPlayLicense
@@ -189,10 +208,13 @@ func requestPlayPlayLicense(ctx context.Context, sp *spclient.Spclient, file *me
 		Interactivity: ptr(interactivity),
 		Timestamp:     ptr(time.Now().Unix()),
 	}
-	if interactivity == streamingpb.Interactivity_DOWNLOAD {
-		return sp.PlayPlayRequestOnce(ctx, file.FileId, request)
+	return sp.PlayPlayRequestOnce(ctx, file.FileId, request)
+}
+
+func useStreamingLicense(message string) {
+	if streamingLicense.CompareAndSwap(false, true) {
+		status.println(message)
 	}
-	return sp.PlayPlayRequest(ctx, file.FileId, request)
 }
 
 func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatapb.AudioFile) (*spotifyclean.Engine, error) {
@@ -207,10 +229,20 @@ func playPlayLicense(ctx context.Context, sp *spclient.Spclient, file *metadatap
 	sp.SetPlayPlayClientHeaders(playPlayClientID, clientTimeZone(), clientLanguage())
 	license, err := requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
 	if err != nil && licenseInteractivity() == streamingpb.Interactivity_DOWNLOAD {
-		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
-		if err == nil && streamingLicense.CompareAndSwap(false, true) {
-			status.println("Download license unavailable; using the streaming license instead")
+		if isRateLimited(err) {
+			useStreamingLicense("Spotify is rate limiting this account; switching to the streaming license")
+			return nil, err
 		}
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, streamingpb.Interactivity_INTERACTIVE)
+		if err == nil {
+			useStreamingLicense("Download license unavailable; using the streaming license instead")
+		}
+	}
+	if err != nil && licenseRetryable(err) {
+		if waitErr := waitFor(ctx, jitterAround(3*time.Second, time.Second)); waitErr != nil {
+			return nil, waitErr
+		}
+		license, err = requestPlayPlayLicense(ctx, sp, file, metadata, licenseInteractivity())
 	}
 	if err != nil {
 		return nil, err
