@@ -261,7 +261,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "  --compact, --auto-layout, --reduce-motion, --full-motion  TUI preferences")
 	fmt.Fprintln(writer, "  --details      Print technical error details")
 	fmt.Fprintln(writer, "  Example        spotirip-lossless --file-name title --folders none --preview")
-	fmt.Fprintln(writer, "  --lyrics       Download lyrics from LRCLIB")
+	fmt.Fprintln(writer, "  --lyrics       Download lyrics from Spotify")
 	fmt.Fprintln(writer, "  --subtitles    Download and embed available video subtitles")
 	fmt.Fprintln(writer, "  --verify       Fully decode downloaded files for verification")
 	fmt.Fprintln(writer, "  --debug-log FILE  Write sanitized HTTP diagnostics to FILE")

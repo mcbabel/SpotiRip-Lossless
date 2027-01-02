@@ -35,7 +35,7 @@ func (a *app) reviewLines() []string {
 			}
 		}
 		if o.lyrics && o.audio() && sourceKind(o.source) != "episode" {
-			extras = append(extras, "Lyrics via LRCLIB")
+			extras = append(extras, "Lyrics via Spotify")
 		}
 		if o.verify {
 			extras = append(extras, "Verify")

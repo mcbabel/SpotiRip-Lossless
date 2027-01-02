@@ -92,4 +92,4 @@ The show name is used as artist and album, with the publisher as a fallback arti
 
 Metadata changes naturally alter the container hash. Container integrity is checked through codec properties and complete decoding rather than by comparing a tagged file's hash.
 
-With `--verify`, these checks run after metadata processing: FFprobe validates containers and streams, and FFmpeg decodes the entire file with `-xerror`. `--lyrics` is independent and creates either a synchronized `.lrc` file or a plain `.txt` file through LRCLIB.
+With `--verify`, these checks run after metadata processing: FFprobe validates containers and streams, and FFmpeg decodes the entire file with `-xerror`. `--lyrics` is independent and creates either a synchronized `.lrc` file or a plain `.txt` file from Spotify.

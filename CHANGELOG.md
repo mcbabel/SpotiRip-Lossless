@@ -6,6 +6,7 @@ All notable changes are documented here. Versions use numeric dotted identifiers
 
 ### Changed
 
+- Fetch lyrics from Spotify instead of LRCLIB. The tool names the track when no lyrics are available or the lyrics cannot be fetched.
 - Embed the largest cover Spotify keeps for an album instead of the largest copy listed in the metadata. The image server keeps a larger copy for most albums; the download falls back to the listed copy when it is missing or not larger.
 
 ### Fixed

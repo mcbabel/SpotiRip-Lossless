@@ -154,7 +154,7 @@ A link list contains one link per line. Empty lines and lines beginning with `#`
 | `--compact` / `--auto-layout` | Store single-column or responsive layout in a profile |
 | `--reduce-motion` / `--full-motion` | Store a static or animated activity indicator |
 | `--details` | Include technical error information |
-| `--lyrics` | Download synchronized or plain lyrics from LRCLIB |
+| `--lyrics` | Download synchronized or plain lyrics from Spotify |
 | `--subtitles` | Download and embed available video subtitles |
 | `--verify` | Run FFprobe and fully decode each output with FFmpeg |
 | `--debug-log FILE` | Write sanitized HTTP and error diagnostics to FILE |

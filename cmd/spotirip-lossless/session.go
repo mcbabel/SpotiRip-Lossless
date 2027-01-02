@@ -59,6 +59,7 @@ func openSession(ctx context.Context, options cliOptions) (*session.Session, *ht
 		}
 	}
 	status.signedIn(sess.Username())
+	lyricsAuth.configure(client, stored.DeviceID, sess.Username(), sess.StoredCredentials())
 	// Consume only the country hint sent by the existing session. Some
 	// sessions omit it or have already sent it by the time we subscribe.
 	if options.wantsLossless() && sess.Accesspoint() != nil {

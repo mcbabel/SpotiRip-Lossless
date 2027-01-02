@@ -355,13 +355,13 @@ func download(ctx context.Context, licenseCtx context.Context, options cliOption
 				status.printf("Warning: could not embed metadata/cover: %v\n", err)
 			}
 			if options.Lyrics && kind != "episode" {
-				lyricsPath, err := downloadLyrics(ctx, client, track, outputPath)
+				lyricsPath, err := downloadLyrics(ctx, mediaID, outputPath)
 				if err != nil {
-					status.printf("Warning: could not download lyrics: %v\n", err)
+					status.printf("Warning: could not download lyrics for %s: %v\n", track.GetName(), err)
 				} else if lyricsPath != "" {
 					status.printf("Lyrics completed: %s\n", lyricsPath)
 				} else {
-					status.println("No lyrics found on LRCLIB")
+					status.printf("No lyrics available on Spotify for %s\n", track.GetName())
 				}
 			}
 			if options.Verify {

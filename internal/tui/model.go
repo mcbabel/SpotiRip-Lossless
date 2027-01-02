@@ -240,7 +240,7 @@ func (a *app) rows() []row {
 			if o.audio() {
 				rows = append(rows, toggle("choose", "Pick each format", &o.choose, "Choose a format per item. Uses one worker."))
 				if sourceKind(o.source) != "episode" {
-					rows = append(rows, toggle("lyrics", "Lyrics", &o.lyrics, "Use LRCLIB for synced or plain lyrics on music tracks."))
+					rows = append(rows, toggle("lyrics", "Lyrics", &o.lyrics, "Use Spotify for synced or plain lyrics on music tracks."))
 				}
 			}
 			if o.video() {
