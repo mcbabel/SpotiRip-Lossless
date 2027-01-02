@@ -1,6 +1,6 @@
 # SpotiRip Lossless
 
-Save Spotify tracks, playlists, podcast episodes and videos on **Linux or Windows x86-64**. Start with a link, choose how your library is organized and review the job before it runs. The terminal interface works with a mouse or keyboard. Scripts can use the same options through the CLI.
+Save Spotify tracks, playlists, podcast episodes and videos on **Linux or Windows x86-64**, with an experimental macOS port. Start with a link, choose how your library is organized and review the job before it runs. The terminal interface works with a mouse or keyboard. Scripts can use the same options through the CLI.
 
 **Want FLAC?** [Check Spotify Lossless availability by country](docs/LOSSLESS.md) before installing. Other formats such as Ogg Vorbis may still be available in listed countries.
 
@@ -18,6 +18,7 @@ Run SpotiRip without arguments to use the current terminal. Double-click the exe
 | --- | --- |
 | Linux | Extract `spotirip-lossless-linux-amd64.tar.gz` and run `./spotirip-lossless`. If your file manager blocks double-clicks, run `bash install-desktop.sh` once for an application menu entry. |
 | Windows | Choose **Extract All** on `spotirip-lossless-windows-amd64.zip` and double-click `spotirip-lossless.exe`. Windows Terminal is recommended. Older releases include a [TAR.GZ](https://github.com/mcbabel/SpotiRip-Lossless/releases/latest/download/spotirip-lossless-windows-amd64.tar.gz). |
+| macOS (experimental) | Build from source using the [macOS build notes](docs/BUILD.md#macos-experimental). The current port reuses Spotify's Linux client resources. |
 
 **Try it offline** with `./spotirip-lossless --demo` or `.\spotirip-lossless.exe --demo` in PowerShell. Click **Try a sample** to explore the controls. Demo jobs and profiles stay in memory.
 

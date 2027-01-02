@@ -25,6 +25,14 @@ The interactive interface uses [tcell](https://github.com/gdamore/tcell) for scr
 
 The complete module list is in `go.mod`; build inputs are vendored in `vendor/`. These include `mp4ff`, Protocol Buffers, and networking and audio packages required by go-librespot. Corresponding license texts are collected in the `licenses` directory.
 
+## Spot5 portable P-Code runtime
+
+- Project: https://github.com/abhi245y/spot5
+- Local source: `internal/spotifyclean/native/pcode_runtime.cpp`, derived from Spot5's `third_party/cspot/cspot/src/pplay/pcode_runtime.cpp`
+- License: GNU General Public License version 3 or later; see `licenses/reference/spot5/LICENSE` and `reference/spot5/README.md`
+- Usage: portable guest-memory mapping and address translation for the P-Code runtime
+- Local changes: allocated guest-memory ranges replace fixed Linux and Windows mappings; the existing Spotify semantic resources are unchanged
+
 ## Reconstructed Spotify resources
 
 `program.bin.gz` and `initial-memory.bin.gz` were produced by analyzing the installed Spotify Linux client 1.3.12.2781. They contain semantic operations, tables, and data, not a Spotify ELF or executable Spotify machine code. Unicorn is neither linked nor used at runtime.

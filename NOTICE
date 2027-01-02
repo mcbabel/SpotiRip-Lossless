@@ -8,5 +8,10 @@ International (CC BY-NC-SA 4.0).
 Project: https://github.com/mcbabel/SpotiRip-Lossless
 License: https://creativecommons.org/licenses/by-nc-sa/4.0/
 
+The portable P-Code runtime is derived from Spot5:
+https://github.com/abhi245y/spot5
+Licensed under the GNU General Public License version 3 or later. See
+`reference/spot5/README.md` and `licenses/reference/spot5/LICENSE`.
+
 Third-party components and reconstructed reference data are subject to their
 respective terms. See THIRD_PARTY.md and the licenses directory.
